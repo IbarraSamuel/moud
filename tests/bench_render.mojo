@@ -5,18 +5,17 @@ from std.time import perf_counter_ns
 from moud import (
     Cls,
     DataAttr,
-    Element,
     EscapingWriter,
     Flag,
-    NoAttrs,
     Render,
     SkipIfNone,
     Tag,
     Template,
     attrs,
+    borrow,
     cls,
     data,
-    each,
+    each_el,
     el,
     flag,
     html_stream,
@@ -46,7 +45,7 @@ struct BenchUser(Copyable, Movable, Render):
 
 def _render_handwritten(user: BenchUser, mut out: String):
     out.write_string(StaticString('<article class="user-card" data-id="'))
-    var esc = EscapingWriter(Pointer(to=out))
+    var esc = EscapingWriter(out)
     user.id.write_to(esc)
     out.write_string(StaticString('"'))
     if user.hidden:
@@ -59,9 +58,9 @@ def _render_handwritten(user: BenchUser, mut out: String):
         b.write_to(esc)
         out.write_string(StaticString("</p>"))
     out.write_string(StaticString('<ul class="tags">'))
-    for tag in user.tags:
+    for i in range(len(user.tags)):
         out.write_string(StaticString("<li>"))
-        tag.write_to(esc)
+        user.tags[i].write_to(esc)
         out.write_string(StaticString("</li>"))
     out.write_string(StaticString("</ul></article>"))
 
@@ -93,31 +92,27 @@ def _render_stream(user: BenchUser, mut out: String):
             flag[.hidden](user.hidden),
         )
     ) as card:
-        card.el[.h2](attrs(cls["name"]()), user.name)
+        card.el[.h2](cls["name"](), user.name)
         if case .Some(ref b) = user.bio:
-            card.el[.p](attrs(cls["bio"]()), b)
-        with card.open[.ul](attrs(cls["tags"]())) as ul:
-            for tag in user.tags:
-                ul.el[.li](tag)
+            card.el[.p](cls["bio"](), b)
+        with card.open[.ul](cls["tags"]()) as ul:
+            for i in range(len(user.tags)):
+                ul.el[.li](user.tags[i])
 
 
 def _render_dom(user: BenchUser, mut out: String):
-    var bio_opt = Optional[StringSpan[origin_of(user.bio)]](None)
-    if case .Some(ref b) = user.bio:
-        bio_opt = StringSpan(b)
-
-    def li_item(tag: String) -> Element[.li, NoAttrs, String]:
-        return el[.li](tag.copy())
-
     var node = el[.article](
         attrs(
             cls["user-card"](),
             data["id"](user.id),
             flag[.hidden](user.hidden),
         ),
-        el[.h2](attrs(cls["name"]()), StringSpan(user.name)),
-        when(bio_opt is not None, el[.p](attrs(cls["bio"]()), bio_opt)),
-        el[.ul](attrs(cls["tags"]()), each(Span(user.tags), li_item)),
+        el[.h2](cls["name"](), borrow(user.name)),
+        when(
+            user.bio is not None,
+            el[.p](cls["bio"](), borrow(user.bio)),
+        ),
+        el[.ul](cls["tags"](), each_el[.li](user.tags)),
     )
     render_to(node, out)
 

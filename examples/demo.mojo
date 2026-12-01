@@ -2,42 +2,68 @@
 
 from moud import (
     Attr,
-    Cls,
     DataAttr,
-    Flag,
+    Field,
+    Html,
+    Label,
     Render,
     Skip,
-    SkipIfNone,
-    Tag,
+    StaticAttr,
     Template,
+    Text,
+    attr,
     attrs,
+    borrow,
     button_type,
+    classes,
     cls,
-    doctype,
+    cls_if,
+    each_el,
     el,
-    fragment,
+    flag,
+    html,
     http_method,
     id,
     input_type,
-    link_target,
     render_to_string,
-    sattr,
-    sflag,
+    svg_el,
+    svg_sattr,
     table_of,
     void,
 )
 
 
-@__annotation(Tag[.article](), Cls["user-card"]())
+__enum MemberRole:
+    case admin
+    case member
+
+
+@__annotation(
+    Html(.a, cls="ext-link"),
+    StaticAttr[.target, "_blank"](),
+    StaticAttr[.rel, "noopener noreferrer"](),
+)
+@fieldwise_init
+struct DocLink(Copyable, Movable, Render):
+    @__annotation(Attr[.href]())
+    var url: String
+
+    @__annotation(Text())
+    var label: String
+
+
+@__annotation(Html(.article, cls="user-card"))
 @fieldwise_init
 struct MemberCard(Copyable, Movable, Render):
     @__annotation(DataAttr["id"]())
     var id: Int
 
-    @__annotation(Tag[.h2](), Cls["name"]())
+    @__annotation(Field(.el(.h2), cls="name"))
     var name: String
 
-    @__annotation(Tag[.p](), Cls["bio"](), SkipIfNone())
+    @__annotation(
+        Field(.el(.p), cls="bio", skip_if_none=True, skip_if_empty=True)
+    )
     var bio: Optional[String]
 
     @__annotation(Skip())
@@ -46,31 +72,31 @@ struct MemberCard(Copyable, Movable, Render):
 
 @fieldwise_init
 struct MetricRow(Copyable, Movable):
+    @__annotation(Label["Metric"]())
     var metric: String
+
+    @__annotation(Label["Result"]())
     var value: String
 
 
 @fieldwise_init
-struct PageModel(Copyable, Movable):
+struct HeaderModel(Copyable, Movable):
     var title: String
-    var member: MemberCard
+    var role: MemberRole
+    var featured: Bool
     var show_banner: Bool
 
 
-comptime PageShell = Template[
-    PageModel,
+comptime BannerView = Template[
+    HeaderModel,
     """
-    @doctype;
-    html lang="en" {
-        head {
-            meta charset="utf-8";
-            title { {title} }
+    header.banner.featured?={featured} {
+        @if show_banner {
+            h1 { {title} }
         }
-        body.container {
-            @if show_banner {
-                header.banner { h1 { {title} } }
-            }
-            main { {member} }
+        @match role {
+            .admin { span.badge { "Admin" } }
+            .member { span.badge { "Member" } }
         }
     }
     """,
@@ -78,47 +104,84 @@ comptime PageShell = Template[
 
 
 def main():
-    var model = PageModel(
-        title=String("Moud Demo — Zero-Cost HTML in Mojo"),
-        member=MemberCard(
-            id=1,
-            name=String("Ada & Lovelace"),
-            bio=String("Compile-time-first HTML."),
-            internal_hash=String("secret"),
-        ),
+    var header = HeaderModel(
+        title="Moud Demo — Zero-Cost HTML in Mojo",
+        role=.admin,
+        featured=True,
         show_banner=True,
     )
-
+    var member = MemberCard(
+        id=1,
+        name="Ada & Lovelace",
+        bio=String("Compile-time-first HTML."),
+        internal_hash="secret",
+    )
     var metrics = [
-        MetricRow(String("Template parsing at runtime"), String("0 ns")),
-        MetricRow(String("Static HTML storage"), String(".rodata")),
+        MetricRow("Template parsing at runtime", "0 ns"),
+        MetricRow("Static HTML storage", ".rodata"),
     ]
+    var highlights = [String("Zero heap allocs"), String("IDE errors first")]
+    var docs_link = DocLink("https://mojolang.org", "Mojo Docs")
+
+    var check_icon = el[.svg](
+        attrs(
+            svg_sattr[.xmlns, "http://www.w3.org/2000/svg"](),
+            svg_sattr[.view_box, "0 0 16 16"](),
+            cls["icon"](),
+        ),
+        svg_el[.path](svg_sattr[.d, "M2 8 L6 12 L14 4"]()),
+    )
 
     var form = el[.form](
-        attrs(http_method[.post](), sattr[.action, "/subscribe"]()),
+        attrs(http_method[.post](), attr[.action, "/subscribe"]()),
         void[.input](
             attrs(
                 input_type[.email](),
-                sattr[.name, "email"](),
-                sflag[.required](),
+                attr[.name, "email"](),
+                flag[.required](),
             )
         ),
-        el[.button](attrs(button_type[.submit]()), "Join"),
-        el[.a](
+        el[.button](
             attrs(
-                sattr[.href, "https://mojolang.org"](), link_target[.blank]()
+                button_type[.submit](),
+                classes("btn", cls_if(True, "btn-primary")),
             ),
-            "Mojo Docs",
+            check_icon^,
+            "Join",
         ),
+        borrow(docs_link),
     )
 
-    var full = fragment(
-        PageShell.render(model),
-        el[.section](
-            attrs(id["stats"](), cls["panel"]()),
-            table_of[cls="metrics"](Span(metrics)),
-            form^,
-        ),
+    var stats_section = el[.section](
+        attrs(id["stats"](), cls["panel"]()),
+        table_of[id="perf-grid", cls="metrics"](Span(metrics)),
+        form^,
     )
 
-    print(render_to_string(full).html)
+    var page = html[
+        """
+        @doctype;
+        html lang="en" {
+            head {
+                meta charset="utf-8";
+                title { {} }
+            }
+            body.container {
+                {}
+                main {
+                    {}
+                    {}
+                    {}
+                }
+            }
+        }
+        """
+    ](
+        borrow(header.title),
+        BannerView.view(header),
+        borrow(member),
+        el[.ul](cls["highlights"](), each_el[.li](highlights)),
+        stats_section^,
+    )
+
+    print(render_to_string(page))
