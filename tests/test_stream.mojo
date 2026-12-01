@@ -6,11 +6,14 @@ from moud import (
     attr,
     attrs,
     cls,
+    el,
     html_stream,
     id,
     input_type,
+    raw_static,
     sflag,
 )
+from moud.dom import svg_sattr
 
 
 def test_streaming_nested_with_blocks() raises:
@@ -64,6 +67,58 @@ def test_streaming_dynamic_attrs() raises:
     with doc.open[.a](attrs(cls["btn"](), attr[.href](href^))) as a:
         a.text("Go")
     assert_equal(out, '<a class="btn" href="/a?x=1&amp;y=2">Go</a>')
+
+
+def _raising_stream_helper(mut out: String) raises:
+    var doc = html_stream(out)
+    with doc.open[.div](cls["err"]()) as box:
+        box.el[.p]("before")
+        raise Error("boom")
+
+
+def test_streaming_raii_closes_on_raise() raises:
+    var out = String()
+    try:
+        _raising_stream_helper(out)
+    except:
+        pass
+    assert_equal(out, '<div class="err"><p>before</p></div>')
+
+
+def test_streaming_raw_text_render_comment_custom_and_svg() raises:
+    var out = String()
+    var doc = html_stream(out)
+    doc.comment[" header "]()
+    # Single-attr shorthand on open, el, void
+    with doc.open[.section](cls["sec"]()) as sec:
+        # Clear .render() API for Layer 2 Render nodes
+        sec.render(el[.h2](cls["t"](), "Card & Co"))
+        sec.text("Plain <text>")
+        # Raw-text <script> & <style>: valid JS preserved, breakouts guarded!
+        sec.el[.script]("if (a < b && c > d) alert('hi');")
+        sec.el[.script](raw_static("const s = '</script><!--';"))
+        sec.el[.script]("const split = '<", "/script>';")
+        sec.el[.style]("/* </STYLE> */ a > b")
+        # Custom Web Component open & el
+        with sec.custom_open["my-card"](cls["elevated"]()) as card:
+            card.custom_el["my-badge"](cls["pill"](), "Live")
+        # Inline SVG streaming
+        with sec.open[.svg](svg_sattr[.view_box, "0 0 24 24"]()) as svg:
+            svg.svg_el[.path](svg_sattr[.d, "M0 0"]())
+
+    assert_equal(
+        out,
+        (
+            '<!-- header --><section class="sec"><h2 class="t">Card &amp;'
+            " Co</h2>Plain &lt;text&gt;<script>if (a < b && c > d)"
+            " alert('hi');</script><script>const s ="
+            " '<\\/script><\\!--';</script><script>const split ="
+            " '<\\/script>';</script><style>/* \\3c /STYLE> */ a >"
+            ' b</style><my-card class="elevated"><my-badge'
+            ' class="pill">Live</my-badge></my-card><svg viewBox="0 0 24'
+            ' 24"><path d="M0 0"></path></svg></section>'
+        ),
+    )
 
 
 def main() raises:

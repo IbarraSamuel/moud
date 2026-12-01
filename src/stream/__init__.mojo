@@ -1,3 +1,14 @@
-"""Layer 2b: Linear RAII `with`-block streaming HTML builder."""
+"""Layer 2b: Linear RAII `with`-block streaming HTML builder & DOM-Stream bridge."""
 
-from .builder import HtmlStream, TagScope, html_stream
+from .builder import (
+    AnyStream,
+    CustomTagScope,
+    DynWriter,
+    EachStream,
+    HtmlStream,
+    StreamNode,
+    TagScope,
+    each_stream,
+    html_stream,
+    stream_node,
+)

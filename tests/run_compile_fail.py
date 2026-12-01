@@ -1,8 +1,10 @@
 """Negative compile-fail test harness for `moud`.
 
 Proves the core invariant: invalid tags, invalid attributes, malformed DSL
-templates, missing struct fields, and contradictory `@__annotation`s NEVER
-compile — failing at Stage 1 (IDE/type-checker) or Stage 2 (`comptime assert`).
+templates, missing struct fields, unsafe raw/XSS constructs, non-linear RAII
+scopes, and contradictory `@__annotation`s NEVER compile — failing cleanly at
+Stage 1 (IDE/type-checker) or Stage 2 (`comptime assert`) without crashing the
+compiler.
 """
 
 from concurrent.futures import ThreadPoolExecutor
@@ -15,29 +17,44 @@ import tempfile
 ROOT = Path(__file__).resolve().parent.parent
 PKG_DIR = ROOT / "package"
 
+# Compiler crash markers — a SIGSEGV or internal compiler abort must NEVER be
+# mistaken for an expected Stage-1 or Stage-2 compile error.
+CRASH_MARKERS = (
+    "Segmentation fault",
+    "LLVM ERROR",
+    "Stack dump",
+    "Assertion failed",
+    "PLEASE submit a bug report",
+)
+
 PRELUDE = """\
 from moud import (
-    Attr, Cls, CustomTag, DataAttr, Flag, Id, Layout, Render, Skip,
-    SkipIfNone, Tag, Template, Void, attr, attrs, custom_el, data, el,
-    flag, html, id, input_type, render_to_string, struct_to_html, void,
+    Attr, BoolAttr, Cls, ContainerTag, CustomTag, DataAttr, Default, Flag, Id,
+    InputType, Layout, Markup, Render, Skip, SkipIfEmpty, SkipIfNone, SvgAttr,
+    SvgTag, Tag, Template, ValueAttr, Void, VoidTag, attr, attrs, classes, cls,
+    comment, custom_attr, custom_el, data, el, flag, html, html_stream, id,
+    input_type, render_to_string, struct_to_html, svg_el, svg_sattr, table_of,
+    void,
 )
 """
 
 CASES: list[tuple[str, str, str]] = [
-    # --- Stage 1: IDE / Type-System Errors (enum / signature enforcement) ---
+    # =========================================================================
+    # Stage 1: IDE / Type-System Errors (closed __enum / signature enforcement)
+    # =========================================================================
     (
         "ide_unknown_container_tag",
-        PRELUDE + 'def main(): _ = el[.h99]("x")\n',
+        PRELUDE + 'def main(): _ = el[ContainerTag.h99]("x")\n',
         "h99",
     ),
     (
         "ide_void_tag_passed_to_el",
-        PRELUDE + 'def main(): _ = el[.br]("x")\n',
+        PRELUDE + 'def main(): _ = el[ContainerTag.br]("x")\n',
         "br",
     ),
     (
         "ide_container_tag_passed_to_void",
-        PRELUDE + "def main(): _ = void[.div]()\n",
+        PRELUDE + "def main(): _ = void[VoidTag.div]()\n",
         "div",
     ),
     (
@@ -57,20 +74,32 @@ CASES: list[tuple[str, str, str]] = [
     ),
     (
         "ide_unknown_value_attr",
-        PRELUDE + 'def main(): _ = attr[.herf](String("/"))\n',
+        PRELUDE + 'def main(): _ = attr[ValueAttr.herf](String("/"))\n',
         "herf",
     ),
     (
         "ide_value_attr_passed_to_flag",
-        PRELUDE + "def main(): _ = flag[.href](True)\n",
+        PRELUDE + "def main(): _ = flag[BoolAttr.href](True)\n",
         "href",
     ),
     (
         "ide_unknown_input_type",
-        PRELUDE + "def main(): _ = input_type[.emial]()\n",
+        PRELUDE + "def main(): _ = input_type[InputType.emial]()\n",
         "emial",
     ),
-    # --- Stage 2: Comptime Assert Errors (Layer 0 & Layer 2) ---
+    (
+        "ide_unknown_svg_tag",
+        PRELUDE + "def main(): _ = svg_el[SvgTag.bogus]()\n",
+        "bogus",
+    ),
+    (
+        "ide_unknown_svg_attr",
+        PRELUDE + 'def main(): _ = svg_sattr[SvgAttr.bogus, "1"]()\n',
+        "bogus",
+    ),
+    # =========================================================================
+    # Stage 2: Comptime Assert & Linear Safety (Layers 0, 1, 2 & 2b)
+    # =========================================================================
     (
         "comptime_custom_tag_missing_hyphen",
         PRELUDE + 'def main(): _ = CustomTag["nohyphen"]()\n',
@@ -87,11 +116,62 @@ CASES: list[tuple[str, str, str]] = [
         "Duplicate HTML attribute 'id'",
     ),
     (
+        "comptime_duplicate_attr_case_insensitive",
+        PRELUDE + 'def main(): _ = attrs(cls["a"](), custom_attr["CLASS"](String("b")))\n',
+        "Duplicate HTML attribute",
+    ),
+    (
+        "comptime_duplicate_class_nested_attr_pack",
+        PRELUDE + 'def main(): _ = attrs(attrs(cls["a"]()), classes("b"))\n',
+        "Duplicate HTML attribute",
+    ),
+    (
+        "comptime_duplicate_cls_and_classes",
+        PRELUDE + 'def main(): _ = attrs(cls["a"](), classes("b"))\n',
+        "Duplicate HTML attribute",
+    ),
+    (
         "comptime_invalid_data_suffix",
         PRELUDE + 'def main(): _ = data["bad attr"](1)\n',
         "Invalid data-* attribute suffix",
     ),
-    # --- Stage 2: Comptime Assert Errors (Layer 3 Maud DSL) ---
+    (
+        "comptime_dom_multi_bare_attrs_hint",
+        PRELUDE + 'def main(): _ = el[.div](cls["a"](), id["x"](), "hi")\n',
+        "wrap multiple attributes in attrs(...)",
+    ),
+    (
+        "comptime_stream_multi_bare_attrs_hint",
+        PRELUDE
+        + 'def main():\n    var out = String()\n    var doc = html_stream(out)\n'
+        + '    doc.el[.div](cls["a"](), id["x"](), "hi")\n',
+        "wrap multiple attributes in attrs(...)",
+    ),
+    (
+        "linear_tag_scope_without_with",
+        PRELUDE
+        + "def main():\n    var out = String()\n    var doc = html_stream(out)\n"
+        + "    var s = doc.open[.div]()\n",
+        "TagScope must be used inside a `with` block",
+    ),
+    (
+        "comptime_bare_list_rejected_in_dom",
+        PRELUDE + 'def main(): _ = el[.ul]([String("a")])\n',
+        "unrenderable type",
+    ),
+    (
+        "comptime_bare_list_rejected_in_write_html",
+        PRELUDE + 'def main(): _ = render_to_string([String("a")])\n',
+        "Cannot render collection",
+    ),
+    (
+        "comptime_invalid_html_comment",
+        PRELUDE + 'def main(): _ = comment["a -- b"]()\n',
+        "Invalid HTML comment",
+    ),
+    # =========================================================================
+    # Stage 2: Comptime Assert Errors (Layer 3 Maud DSL — full ErrorKind matrix)
+    # =========================================================================
     (
         "dsl_unknown_tag",
         PRELUDE + 'def main(): _ = render_to_string(html["divv {}"]())\n',
@@ -113,6 +193,50 @@ CASES: list[tuple[str, str, str]] = [
         "ErrorKind.unclosed_brace",
     ),
     (
+        "dsl_unexpected_rbrace",
+        PRELUDE + 'def main(): _ = html["div {} }"]()\n',
+        "ErrorKind.unexpected_rbrace",
+    ),
+    (
+        "dsl_unexpected_token",
+        PRELUDE + 'def main(): _ = html["div { $ }"]()\n',
+        "ErrorKind.unexpected_token",
+    ),
+    (
+        "dsl_unterminated_string",
+        PRELUDE + 'def main(): _ = html[\'p { "oops }\']()\n',
+        "ErrorKind.unterminated_string",
+    ),
+    (
+        "dsl_expected_semicolon",
+        PRELUDE + 'def main(): _ = html["@doctype"]()\n',
+        "ErrorKind.expected_semicolon",
+    ),
+    (
+        "dsl_expected_ident",
+        PRELUDE + 'def main(): _ = html["div. {}"]()\n',
+        "ErrorKind.expected_ident",
+    ),
+    (
+        "dsl_expected_lbrace",
+        PRELUDE
+        + "@fieldwise_init\nstruct M:\n    var ok: Bool\n"
+        + 'def main(): Template[M, "@if ok p {}"].validate()\n',
+        "ErrorKind.expected_lbrace",
+    ),
+    (
+        "dsl_expected_in_keyword",
+        PRELUDE
+        + "@fieldwise_init\nstruct M:\n    var xs: List[String]\n"
+        + 'def main(): Template[M, "@for x xs { li {} }"].validate()\n',
+        "ErrorKind.expected_in_keyword",
+    ),
+    (
+        "dsl_expected_attr_value",
+        PRELUDE + 'def main(): _ = html["a href= 123 {}"]()\n',
+        "ErrorKind.expected_attr_value",
+    ),
+    (
         "dsl_strict_unknown_attr",
         PRELUDE + 'def main(): _ = render_to_string(html[\'a herf="/" {}\']())\n',
         "ErrorKind.unknown_attr",
@@ -123,9 +247,43 @@ CASES: list[tuple[str, str, str]] = [
         "ErrorKind.duplicate_attr",
     ),
     (
+        "dsl_duplicate_attr_case_insensitive",
+        PRELUDE + 'def main(): _ = html[\'div data-X="1" data-x="2" {}\']()\n',
+        "ErrorKind.duplicate_attr",
+    ),
+    (
+        "dsl_duplicate_id_selector",
+        PRELUDE + 'def main(): _ = html["div#a#b {}"]()\n',
+        "ErrorKind.duplicate_id_selector",
+    ),
+    (
         "dsl_slot_count_mismatch",
         PRELUDE + 'def main(): _ = html[\'p { {} " " {} }\'](1)\n',
         "slot count mismatch",
+    ),
+    (
+        "dsl_positional_index_out_of_range",
+        PRELUDE + 'def main(): _ = html["p { {9} }"](1)\n',
+        "ErrorKind.slot_count_mismatch",
+    ),
+    (
+        "dsl_positional_slot_in_struct_template",
+        PRELUDE
+        + "@fieldwise_init\nstruct User:\n    var name: String\n"
+        + 'def main(): Template[User, "p { {} }"].validate()\n',
+        "ErrorKind.positional_slot_in_struct_template",
+    ),
+    (
+        "dsl_named_slot_in_positional_template",
+        PRELUDE + 'def main(): _ = html["p { {name} }"]()\n',
+        "ErrorKind.named_slot_in_positional_template",
+    ),
+    (
+        "dsl_invalid_slot_syntax",
+        PRELUDE
+        + "@fieldwise_init\nstruct User:\n    var name: String\n"
+        + 'def main(): Template[User, "p { {name.} }"].validate()\n',
+        "ErrorKind.invalid_slot_syntax",
     ),
     (
         "dsl_struct_unknown_field",
@@ -133,6 +291,25 @@ CASES: list[tuple[str, str, str]] = [
         + "@fieldwise_init\nstruct User:\n    var name: String\n"
         + 'def main(): Template[User, "p { {typo} }"].validate()\n',
         "ErrorKind.unknown_field",
+    ),
+    (
+        "dsl_nested_field_not_struct",
+        PRELUDE
+        + "@fieldwise_init\nstruct User:\n    var age: Int\n"
+        + 'def main(): Template[User, "p { {age.foo} }"].validate()\n',
+        "ErrorKind.nested_field_not_struct",
+    ),
+    (
+        "dsl_field_path_too_deep",
+        PRELUDE
+        + "@fieldwise_init\nstruct L5:\n    var v: Int\n"
+        + "@fieldwise_init\nstruct L4:\n    var e: L5\n"
+        + "@fieldwise_init\nstruct L3:\n    var d: L4\n"
+        + "@fieldwise_init\nstruct L2:\n    var c: L3\n"
+        + "@fieldwise_init\nstruct L1:\n    var b: L2\n"
+        + "@fieldwise_init\nstruct Root:\n    var a: L1\n"
+        + 'def main(): Template[Root, "p { {a.b.c.d.e} }"].validate()\n',
+        "ErrorKind.field_path_too_deep",
     ),
     (
         "dsl_struct_if_non_boolable",
@@ -149,7 +326,104 @@ CASES: list[tuple[str, str, str]] = [
         + 'def main(): Template[User, "@for x in age { li { {x} } }"].validate()\n',
         "ErrorKind.non_iterable_for_field",
     ),
-    # --- Stage 2: Comptime Assert Errors (Layer 4 Struct-to-HTML Annotations) ---
+    (
+        "dsl_non_optional_attr_field",
+        PRELUDE
+        + "@fieldwise_init\nstruct User:\n    var name: String\n"
+        + 'def main(): Template[User, "div title?={name} {}"].validate()\n',
+        "ErrorKind.non_optional_attr_field",
+    ),
+    (
+        "dsl_non_boolable_attr_field",
+        PRELUDE
+        + "struct NoBool:\n    var x: Int\n"
+        + "struct Holder:\n    var nb: NoBool\n"
+        + 'def main(): Template[Holder, "button disabled?={nb} {}"].validate()\n',
+        "ErrorKind.non_boolable_attr_field",
+    ),
+    (
+        "dsl_bool_attr_value_slot",
+        PRELUDE
+        + "@fieldwise_init\nstruct M:\n    var flag: Bool\n"
+        + 'def main(): Template[M, "button disabled={flag} {}"].validate()\n',
+        "ErrorKind.bool_attr_value_slot",
+    ),
+    (
+        "dsl_attr_xss_render_in_struct_template",
+        PRELUDE
+        + "@fieldwise_init\nstruct M:\n    var mk: Markup\n"
+        + 'def main(): Template[M, "div title={mk} {}"].validate()\n',
+        "ErrorKind.unrenderable_attr_field",
+    ),
+    (
+        "dsl_attr_xss_render_in_positional_html",
+        PRELUDE + 'def main(): _ = html["div title={} {}"](Markup(String("x")))\n',
+        "cannot be used in an attribute slot",
+    ),
+    (
+        "dsl_unrenderable_field",
+        PRELUDE
+        + "struct Opaque:\n    var x: Int\n"
+        + "struct Holder:\n    var o: Opaque\n"
+        + 'def main(): Template[Holder, "p { {o} }"].validate()\n',
+        "ErrorKind.unrenderable_field",
+    ),
+    (
+        "dsl_bare_list_rejected_in_slot",
+        PRELUDE
+        + "@fieldwise_init\nstruct M:\n    var tags: List[String]\n"
+        + 'def main(): Template[M, "ul { {tags} }"].validate()\n',
+        "ErrorKind.unrenderable_field",
+    ),
+    (
+        "dsl_unmatched_else_directive",
+        PRELUDE
+        + "@fieldwise_init\nstruct M:\n    var x: Int\n"
+        + 'def main(): Template[M, "@else { p {} }"].validate()\n',
+        "ErrorKind.unmatched_directive",
+    ),
+    (
+        "dsl_match_non_enum_field",
+        PRELUDE
+        + "@fieldwise_init\nstruct M:\n    var age: Int\n"
+        + 'def main(): Template[M, "@match age { _ { p {} } }"].validate()\n',
+        "ErrorKind.non_enum_match_field",
+    ),
+    (
+        "dsl_match_unknown_case",
+        PRELUDE
+        + "__enum St:\n    case a\n    case b\n"
+        + "@fieldwise_init\nstruct M:\n    var s: St\n"
+        + 'def main(): Template[M, "@match s { .bogus { p {} } _ { p {} } }"].validate()\n',
+        "ErrorKind.unknown_match_case",
+    ),
+    (
+        "dsl_match_duplicate_case",
+        PRELUDE
+        + "__enum St:\n    case a\n    case b\n"
+        + "@fieldwise_init\nstruct M:\n    var s: St\n"
+        + 'def main(): Template[M, "@match s { .a { p {} } .a { p {} } .b { p {} } }"].validate()\n',
+        "ErrorKind.duplicate_match_case",
+    ),
+    (
+        "dsl_match_non_exhaustive",
+        PRELUDE
+        + "__enum St:\n    case a\n    case b\n"
+        + "@fieldwise_init\nstruct M:\n    var s: St\n"
+        + 'def main(): Template[M, "@match s { .a { p {} } }"].validate()\n',
+        "ErrorKind.non_exhaustive_match",
+    ),
+    (
+        "dsl_match_invalid_binding_on_unit_case",
+        PRELUDE
+        + "__enum St:\n    case a\n    case b\n"
+        + "@fieldwise_init\nstruct M:\n    var s: St\n"
+        + 'def main(): Template[M, "@match s { .a(x) { p {} } _ { p {} } }"].validate()\n',
+        "ErrorKind.invalid_match_binding",
+    ),
+    # =========================================================================
+    # Stage 2: Comptime Assert Errors (Layer 4 Struct-to-HTML Annotations)
+    # =========================================================================
     (
         "struct_html_conflicting_tag_and_attr",
         PRELUDE
@@ -183,6 +457,87 @@ CASES: list[tuple[str, str, str]] = [
         + 'def main(): _ = render_to_string(Bad(String("x")))\n',
         "colliding with struct-level Id",
     ),
+    (
+        "struct_html_invalid_cls_control_byte",
+        PRELUDE
+        + '@__annotation(Cls["bad\\x00"]())\n@fieldwise_init\nstruct Bad(Render):\n'
+        + "    var x: Int\n"
+        + "def main(): _ = render_to_string(Bad(1))\n",
+        "Invalid CSS class list",
+    ),
+    (
+        "struct_html_invalid_id_with_space",
+        PRELUDE
+        + '@__annotation(Id["has space"]())\n@fieldwise_init\nstruct Bad(Render):\n'
+        + "    var x: Int\n"
+        + "def main(): _ = render_to_string(Bad(1))\n",
+        "Invalid HTML id",
+    ),
+    (
+        "struct_html_invalid_data_attr_xss",
+        PRELUDE
+        + "@fieldwise_init\nstruct Bad(Render):\n"
+        + """    @__annotation(DataAttr['x="1" onclick="x']())\n    var x: Int\n"""
+        + "def main(): _ = render_to_string(Bad(1))\n",
+        "Invalid data-* suffix",
+    ),
+    (
+        "struct_html_table_of_invalid_cls_control_byte",
+        PRELUDE
+        + "@fieldwise_init\nstruct Row(Copyable, Movable):\n    var id: Int\n"
+        + 'def main():\n    var rows = [Row(1)]\n'
+        + '    _ = render_to_string(table_of[cls="bad\\x00"](Span(rows)))\n',
+        "Invalid CSS class list",
+    ),
+    (
+        "struct_html_misplaced_skip_on_struct",
+        PRELUDE
+        + "@__annotation(Skip())\n@fieldwise_init\nstruct Bad(Render):\n"
+        + "    var x: Int\n"
+        + "def main(): _ = render_to_string(Bad(1))\n",
+        "Field-only annotation",
+    ),
+    (
+        "struct_html_misplaced_layout_on_field",
+        PRELUDE
+        + "@fieldwise_init\nstruct Bad(Render):\n"
+        + "    @__annotation(Layout[.table_row]())\n    var x: Int\n"
+        + "def main(): _ = render_to_string(Bad(1))\n",
+        "Struct-only annotation",
+    ),
+    (
+        "struct_html_skip_combined_with_cls",
+        PRELUDE
+        + "@fieldwise_init\nstruct Bad(Render):\n"
+        + '    @__annotation(Skip(), Cls["x"]())\n    var x: Int\n'
+        + "def main(): _ = render_to_string(Bad(1))\n",
+        "combines Skip() with rendering annotations",
+    ),
+    (
+        "struct_html_skip_if_empty_on_int",
+        PRELUDE
+        + "@fieldwise_init\nstruct Bad(Render):\n"
+        + "    @__annotation(SkipIfEmpty())\n    var x: Int\n"
+        + "def main(): _ = render_to_string(Bad(1))\n",
+        "SkipIfEmpty()",
+    ),
+    (
+        "struct_html_default_on_int",
+        PRELUDE
+        + "@fieldwise_init\nstruct Bad(Render):\n"
+        + '    @__annotation(Default["N/A"]())\n    var x: Int\n'
+        + "def main(): _ = render_to_string(Bad(1))\n",
+        "Default[...]",
+    ),
+    (
+        "struct_html_duplicate_bound_attr_case_insensitive",
+        PRELUDE
+        + "@fieldwise_init\nstruct Bad(Render):\n"
+        + '    @__annotation(DataAttr["ID"]())\n    var a: Int\n'
+        + '    @__annotation(DataAttr["id"]())\n    var b: Int\n'
+        + "def main(): _ = render_to_string(Bad(1, 2))\n",
+        "Duplicate bound HTML attribute",
+    ),
 ]
 
 
@@ -194,12 +549,26 @@ def run_case(case: tuple[str, str, str]) -> tuple[str, bool, str]:
         src.write_text(code, encoding="utf-8")
         proc = subprocess.run(
             ["mojo", "build", "-I", str(PKG_DIR), str(src), "-o", str(out_bin)],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
         )
         combined = proc.stdout + "\n" + proc.stderr
         if proc.returncode == 0:
             return (name, False, "UNEXPECTEDLY COMPILED (expected failure)!")
+        if proc.returncode < 0 or proc.returncode > 128:
+            return (
+                name,
+                False,
+                f"COMPILER CRASHED (exit code {proc.returncode})!\n{combined[:600]}",
+            )
+        for marker in CRASH_MARKERS:
+            if marker in combined:
+                return (
+                    name,
+                    False,
+                    f"COMPILER CRASH MARKER {marker!r} detected!\n{combined[:600]}",
+                )
         if expected not in combined:
             return (
                 name,

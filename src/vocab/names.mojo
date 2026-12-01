@@ -101,6 +101,40 @@ def enum_wire_name[E: EnumLike, val: E]() -> StaticString:
     return enum_wire_name_by_idx[E, val._get_enum_discriminant()]()
 
 
+def enum_wire_name_runtime[E: EnumLike](discriminant: Int) -> StaticString:
+    """Return the `.rodata` HTML5 wire name for a runtime enum discriminant."""
+    comptime raw_names = ParameterList[E._enum_case_names]()
+    comptime for i in range(raw_names.length):
+        if discriminant == i:
+            return enum_wire_name_by_idx[E, i]()
+    return StaticString("")
+
+
+@inline(.always)
+def _ascii_to_lower(b: Byte) -> Byte:
+    if _is_ascii_upper(b):
+        return b + Byte(32)
+    return b
+
+
+def ascii_eq_ignore_case(a: StaticString, b: StaticString) -> Bool:
+    """Return True if `a` and `b` are equal under ASCII case-insensitive comparison.
+    """
+    var ab = a.as_bytes()
+    var bb = b.as_bytes()
+    var n = len(ab)
+    if n != len(bb):
+        return False
+    var ap = ab.unsafe_ptr()
+    var bp = bb.unsafe_ptr()
+    for i in range(n):
+        if _ascii_to_lower(ap[unsafe_offset=i]) != _ascii_to_lower(
+            bp[unsafe_offset=i]
+        ):
+            return False
+    return True
+
+
 def lookup_enum_case_idx[E: EnumLike](name: StaticString) -> Optional[Int]:
     """Look up the discriminant index in `E` matching HTML5 wire name `name`."""
     comptime raw_names = ParameterList[E._enum_case_names]()
@@ -201,7 +235,11 @@ def is_valid_attr_name(name: StaticString) -> Bool:
 
 
 def is_valid_class_list(classes: StaticString) -> Bool:
-    """Validate a static CSS class list (no control chars, quotes, or angle brackets).
+    """Validate a static CSS class list (non-empty, non-whitespace, no C0/DEL control chars).
+
+    Allows modern CSS/Tailwind arbitrary syntax (e.g. `[&>svg]:w-4`,
+    `before:content-['*']`); callers must HTML-escape attribute values via
+    `comptime_escape_html`.
     """
     var bytes = classes.as_bytes()
     var n = len(bytes)
@@ -214,16 +252,45 @@ def is_valid_class_list(classes: StaticString) -> Bool:
         var b = ptr[unsafe_offset=i]
         if b < Byte(0x20) or b == Byte(0x7F):
             return False
-        if (
-            b == Byte(ord('"'))
-            or b == Byte(ord("'"))
-            or b == Byte(ord("<"))
-            or b == Byte(ord(">"))
-        ):
-            return False
         if b != Byte(ord(" ")):
             has_non_space = True
     return has_non_space
+
+
+def is_valid_html_comment(text: StaticString) -> Bool:
+    """Validate HTML5 comment text per WHATWG §13.1.6.
+
+    Rejects NUL bytes, `--` sequences (which cover `<!--`, `-->`, `--!>`),
+    leading `>` or `->`, and trailing `-`.
+    """
+    var bytes = text.as_bytes()
+    var n = len(bytes)
+    if n == 0:
+        return True
+
+    var ptr = bytes.unsafe_ptr()
+    if ptr[unsafe_offset=0] == Byte(ord(">")):
+        return False
+    if (
+        n >= 2
+        and ptr[unsafe_offset=0] == Byte(ord("-"))
+        and ptr[unsafe_offset=1] == Byte(ord(">"))
+    ):
+        return False
+    if ptr[unsafe_offset=n - 1] == Byte(ord("-")):
+        return False
+
+    for i in range(n):
+        var b = ptr[unsafe_offset=i]
+        if b == Byte(0):
+            return False
+        if (
+            b == Byte(ord("-"))
+            and i + 1 < n
+            and ptr[unsafe_offset=i + 1] == Byte(ord("-"))
+        ):
+            return False
+    return True
 
 
 def is_valid_id(id_val: StaticString) -> Bool:

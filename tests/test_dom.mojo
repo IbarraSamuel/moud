@@ -3,8 +3,12 @@
 from std.testing import TestSuite, assert_equal, assert_false, assert_true
 
 from moud import (
+    Dir,
     Element,
+    InputType,
+    LinkTarget,
     NoAttrs,
+    Render,
     aria_live,
     attr,
     attrs,
@@ -29,6 +33,7 @@ from moud import (
     link_target,
     loading,
     opt_attr,
+    raw_static,
     referrer_policy,
     render_to_string,
     sattr,
@@ -37,6 +42,40 @@ from moud import (
     shx,
     void,
     when,
+)
+from moud.core import borrow
+from moud.dom import (
+    aria,
+    aria_current,
+    classes,
+    cls_if,
+    dir,
+    each_el,
+    either_lazy,
+    enctype,
+    fetch_priority,
+    opt_custom_attr,
+    opt_data,
+    opt_hx,
+    popover_mode,
+    preload,
+    saria,
+    scustom_attr,
+    svg_attr,
+    svg_el,
+    svg_sattr,
+    th_scope,
+    when_lazy,
+    when_some,
+)
+from moud.stream import AnyStream, each_stream, stream_node
+from moud.vocab import (
+    AriaCurrent,
+    EncType,
+    FetchPriority,
+    PopoverMode,
+    PreloadMode,
+    ThScope,
 )
 
 
@@ -187,6 +226,265 @@ def test_control_flow_combinators() raises:
             "</main>"
         ),
     )
+
+
+struct _DomCard(Copyable, Movable, Render):
+    var label: String
+    var copies: Int
+
+    def __init__(out self, var label: String):
+        self.label = label^
+        self.copies = 0
+
+    def __init__(out self, *, copy: Self):
+        self.label = copy.label
+        self.copies = copy.copies + 1
+
+    def render_to(self, mut writer: Some[Writer]):
+        writer.write('<span data-c="', self.copies, '">', self.label, "</span>")
+
+
+def test_single_attr_nested_packs_and_unified_overloads() raises:
+    # Single attribute directly without attrs(...)
+    var single = el[.div](cls["card"](), "hello")
+    assert_equal(render_to_string(single).html, '<div class="card">hello</div>')
+    assert_equal(
+        render_to_string(void[.input](input_type[.email]())).html,
+        '<input type="email">',
+    )
+    assert_equal(
+        render_to_string(custom_el["my-pill"](cls["pill"](), "ok")).html,
+        '<my-pill class="pill">ok</my-pill>',
+    )
+
+    # Nested AttrPack folding into .rodata
+    var base = attrs(id["hero"](), data["role", "admin"]())
+    var merged = attrs(cls["card"](), base^, flag[.hidden]())
+    assert_false(type_of(merged).has_dynamic)
+    assert_equal(
+        type_of(merged).folded_static_html,
+        ' class="card" id="hero" data-role="admin" hidden',
+    )
+    assert_equal(
+        render_to_string(el[.div](merged^, "ok")).html,
+        '<div class="card" id="hero" data-role="admin" hidden>ok</div>',
+    )
+
+    # Unified static + dynamic overloads & new helpers
+    var dyn_cls = String("extra")
+    var dyn_id = String("u1")
+    var opt_some: Optional[String] = String("yes")
+    var opt_none: Optional[String] = None
+    var node = el[.a](
+        attrs(
+            attr[.href, "/home"](),
+            cls(dyn_cls),
+            id(dyn_id),
+            hx["swap", "outerHTML"](),
+            aria["label", "Go Home"](),
+            saria["atomic", "true"](),
+            scustom_attr["x-init", "ok"](),
+            opt_attr[.title](None),
+            opt_data["tag"](opt_some^),
+            opt_hx["vals"](opt_none^),
+            opt_custom_attr["x-opt"](Optional[String](String("v"))),
+        ),
+        "Home",
+    )
+    assert_equal(
+        render_to_string(node).html,
+        (
+            '<a href="/home" hx-swap="outerHTML" aria-label="Go Home"'
+            ' aria-atomic="true" x-init="ok" class="extra" id="u1"'
+            ' data-tag="yes" x-opt="v">Home</a>'
+        ),
+    )
+
+
+def test_classes_tailwind_and_runtime_constrained_enums() raises:
+    # Zero-alloc dynamic/conditional class list + Tailwind escaping
+    var dyn_extra = String("shadow-sm")
+    var opt_cls: Optional[String] = String("ring-2")
+    var opt_none: Optional[String] = None
+    var btn = el[.button](
+        classes(
+            "btn",
+            cls_if(True, "active"),
+            cls_if(False, "hidden"),
+            cls_if(True, "[&>svg]:w-4"),
+            StringSpan(dyn_extra),
+            opt_cls^,
+            opt_none^,
+            String(""),
+        ),
+        "Save",
+    )
+    assert_equal(
+        render_to_string(btn).html,
+        (
+            '<button class="btn active [&amp;&gt;svg]:w-4 shadow-sm'
+            ' ring-2">Save</button>'
+        ),
+    )
+
+    # All-inactive classes() omits class="..." completely
+    var plain = el[.div](
+        classes(cls_if(False, "a"), Optional[String](None)), "x"
+    )
+    assert_equal(render_to_string(plain).html, "<div>x</div>")
+
+    # Tailwind in static cls[...]
+    var tw = el[.div](cls["[&>svg]:w-4 before:content-['*']"](), "tw")
+    assert_equal(
+        render_to_string(tw).html,
+        '<div class="[&amp;&gt;svg]:w-4 before:content-[&#39;*&#39;]">tw</div>',
+    )
+
+    # Runtime constrained enums + 6 new constrained enums
+    var kind = InputType.datetime_local
+    var tgt = LinkTarget.blank
+    var d = Dir.rtl
+    var enc = EncType.multipart
+    var ac = AriaCurrent.true
+    var form = el[.form](
+        attrs(enctype(enc), dir(d), popover_mode[.manual]()),
+        void[.input](input_type(kind)),
+        el[.a](attrs(link_target(tgt), aria_current(ac)), "Go"),
+        el[.th](th_scope[.col](), "Name"),
+        el[.video](attrs(preload[.metadata](), fetch_priority[.high]())),
+    )
+    assert_equal(
+        render_to_string(form).html,
+        (
+            '<form popover="manual" enctype="multipart/form-data" dir="rtl">'
+            '<input type="datetime-local">'
+            '<a target="_blank" aria-current="true">Go</a>'
+            '<th scope="col">Name</th>'
+            '<video preload="metadata" fetchpriority="high"></video>'
+            "</form>"
+        ),
+    )
+
+
+def test_inline_svg_and_raw_text_script() raises:
+    var stroke_w = 2
+    var icon = el[.svg](
+        attrs(
+            svg_sattr[.xmlns, "http://www.w3.org/2000/svg"](),
+            svg_sattr[.view_box, "0 0 24 24"](),
+            cls["w-5 h-5"](),
+        ),
+        svg_el[.g](
+            svg_attr[.stroke_width](stroke_w),
+            svg_el[.path](svg_sattr[.d, "M0 0 L24 24"]()),
+        ),
+    )
+    assert_equal(
+        render_to_string(icon).html,
+        (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"'
+            ' class="w-5 h-5"><g stroke-width="2">'
+            '<path d="M0 0 L24 24"></path></g></svg>'
+        ),
+    )
+
+    # Raw-text <script>: Optional(None) -> empty, split </script> guarded, JS regex preserved
+    var none_js: Optional[String] = None
+    assert_equal(
+        render_to_string(el[.script](none_js^)).html, "<script></script>"
+    )
+    assert_equal(
+        render_to_string(
+            el[.script]("const s = '<", "/script>'; a < /re/;")
+        ).html,
+        "<script>const s = '<\\/script>'; a < /re/;</script>",
+    )
+    assert_equal(
+        render_to_string(
+            el[.script](when(True, raw_static("if (a < b) '<!--';")))
+        ).html,
+        "<script>if (a < b) '<\\!--';</script>",
+    )
+
+
+def test_zero_copy_each_lazy_and_stream_bridge() raises:
+    # Monomorphized zero-callback each(List) with 0 copies
+    var cards = [_DomCard(String("A")), _DomCard(String("B"))]
+    assert_equal(
+        render_to_string(el[.div](each(cards))).html,
+        '<div><span data-c="0">A</span><span data-c="0">B</span></div>',
+    )
+
+    # Zero-callback each_el[.li](List) and each_el[.li](attrs, List)
+    var tags = [String("Mojo"), String("HTML & 5")]
+    assert_equal(
+        render_to_string(el[.ul](each_el[.li](cls["tag"](), tags))).html,
+        '<ul><li class="tag">Mojo</li><li class="tag">HTML &amp; 5</li></ul>',
+    )
+
+    # Lazy conditionals: untaken branches never run
+    var calls_a = 0
+    var calls_b = 0
+
+    def expensive_a() {mut calls_a} -> Element[.p, NoAttrs, String]:
+        calls_a += 1
+        return el[.p]("A")
+
+    def expensive_b() {mut calls_b} -> Element[.span, NoAttrs, String]:
+        calls_b += 1
+        return el[.span]("B")
+
+    assert_equal(render_to_string(when_lazy(False, expensive_a)).html, "")
+    assert_equal(calls_a, 0)
+    assert_equal(
+        render_to_string(either_lazy(False, expensive_a, expensive_b)).html,
+        "<span>B</span>",
+    )
+    assert_equal(calls_a, 0)
+    assert_equal(calls_b, 1)
+
+    var opt_none: Optional[_DomCard] = None
+    var opt_some: Optional[_DomCard] = _DomCard(String("VIP"))
+
+    def show_card(c: _DomCard) -> Element[.div, NoAttrs, String]:
+        return el[.div](String(t"{c.label}:{c.copies}"))
+
+    assert_equal(render_to_string(when_some(opt_none, show_card)).html, "")
+    assert_equal(
+        render_to_string(when_some(opt_some, show_card)).html,
+        "<div>VIP:0</div>",
+    )
+
+    # Opt-in stream_node & each_stream bridge
+    var active = String("Mojo")
+
+    def render_tag(tag: String, mut s: AnyStream) {imm active}:
+        if tag == active:
+            s.el[.li](cls["active"](), tag)
+        else:
+            s.el[.li](tag)
+
+    assert_equal(
+        render_to_string(el[.ul](each_stream(tags, render_tag))).html,
+        '<ul><li class="active">Mojo</li><li>HTML &amp; 5</li></ul>',
+    )
+
+    def render_block(mut s: AnyStream) {imm active}:
+        with s.open[.section](cls["s"]()) as sec:
+            sec.el[.p](active)
+
+    assert_equal(
+        render_to_string(el[.main](stream_node(render_block))).html,
+        '<main><section class="s"><p>Mojo</p></section></main>',
+    )
+
+    # Improved static_size_hint for text children & When
+    var h1 = el[.h1]("Title")
+    assert_true(type_of(h1).static_size_hint > 9)
+    assert_equal(render_to_string(h1).html, "<h1>Title</h1>")
+    var w = when(True, el[.p]("Body"))
+    assert_true(type_of(w).static_size_hint > 7)
+    assert_equal(render_to_string(w).html, "<p>Body</p>")
 
 
 def main() raises:

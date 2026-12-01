@@ -4,6 +4,7 @@ from std.collections.string.string_span import get_static_string
 
 from .names import (
     enum_wire_name,
+    enum_wire_name_runtime,
     is_valid_custom_tag,
     lookup_enum_case,
 )
@@ -137,6 +138,10 @@ __enum ContainerTag(Writable):
         """Return the compile-time `.rodata` HTML wire name for `tag`."""
         return enum_wire_name[Self, tag]()
 
+    def wire_name(self) -> StaticString:
+        """Return the `.rodata` HTML wire name for a runtime `ContainerTag`."""
+        return enum_wire_name_runtime[Self](self._get_enum_discriminant())
+
     @staticmethod
     def open_prefix[tag: Self]() -> StaticString:
         """Return `<tag` as a compile-time `.rodata` `StaticString`."""
@@ -181,6 +186,10 @@ __enum VoidTag(Writable):
         """Return the compile-time `.rodata` HTML wire name for `tag`."""
         return enum_wire_name[Self, tag]()
 
+    def wire_name(self) -> StaticString:
+        """Return the `.rodata` HTML wire name for a runtime `VoidTag`."""
+        return enum_wire_name_runtime[Self](self._get_enum_discriminant())
+
     @staticmethod
     def open_prefix[tag: Self]() -> StaticString:
         """Return `<tag` as a compile-time `.rodata` `StaticString`."""
@@ -194,6 +203,94 @@ __enum VoidTag(Writable):
     @staticmethod
     def from_name(name: StaticString) -> Optional[Self]:
         """Resolve an HTML5 wire name to its `VoidTag` case."""
+        return lookup_enum_case[Self](name)
+
+
+__enum SvgTag(Writable):
+    """Common inline SVG elements usable inside `<svg>`."""
+
+    case path
+    case circle
+    case rect
+    case g
+    case line
+    case polyline
+    case polygon
+    case ellipse
+    case defs
+    case use
+    case symbol
+    case clip_path
+    case mask
+    case linear_gradient
+    case radial_gradient
+    case stop
+    case text
+    case tspan
+    case title
+    case desc
+    case image
+    case pattern
+    case filter
+
+    comptime clipPath = Self.clip_path
+    comptime linearGradient = Self.linear_gradient
+    comptime radialGradient = Self.radial_gradient
+
+    @staticmethod
+    def wire_name[tag: Self]() -> StaticString:
+        """Return the compile-time `.rodata` SVG wire name for `tag`."""
+        comptime match tag:
+            case .clip_path:
+                return StaticString("clipPath")
+            case .linear_gradient:
+                return StaticString("linearGradient")
+            case .radial_gradient:
+                return StaticString("radialGradient")
+            case _:
+                return enum_wire_name[Self, tag]()
+
+    def wire_name(self) -> StaticString:
+        """Return the `.rodata` SVG wire name for a runtime `SvgTag`."""
+        match self:
+            case .clip_path:
+                return StaticString("clipPath")
+            case .linear_gradient:
+                return StaticString("linearGradient")
+            case .radial_gradient:
+                return StaticString("radialGradient")
+            case _:
+                return enum_wire_name_runtime[Self](
+                    self._get_enum_discriminant()
+                )
+
+    def write_to(self, mut writer: Some[Writer]):
+        writer.write_string(self.wire_name())
+
+    @staticmethod
+    def open_prefix[tag: Self]() -> StaticString:
+        """Return `<tag` as a compile-time `.rodata` `StaticString`."""
+        return get_static_string["<", Self.wire_name[tag]()]()
+
+    @staticmethod
+    def open_tag[tag: Self]() -> StaticString:
+        """Return `<tag>` as a compile-time `.rodata` `StaticString`."""
+        return get_static_string["<", Self.wire_name[tag](), ">"]()
+
+    @staticmethod
+    def close_tag[tag: Self]() -> StaticString:
+        """Return `</tag>` as a compile-time `.rodata` `StaticString`."""
+        return get_static_string["</", Self.wire_name[tag](), ">"]()
+
+    @staticmethod
+    def from_name(name: StaticString) -> Optional[Self]:
+        """Resolve an SVG element wire name to its `SvgTag` case."""
+        if name == "clipPath":
+            return Self.clip_path
+        if name == "linearGradient":
+            return Self.linear_gradient
+        if name == "radialGradient":
+            return Self.radial_gradient
         return lookup_enum_case[Self](name)
 
 

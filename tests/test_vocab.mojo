@@ -3,9 +3,7 @@
 from std.testing import TestSuite, assert_equal, assert_false, assert_true
 
 from moud import (
-    AnyTag,
     AriaLive,
-    AttrKey,
     BoolAttr,
     ButtonType,
     ContainerTag,
@@ -23,9 +21,21 @@ from moud import (
     VoidTag,
 )
 from moud.vocab import (
+    AnyTag,
+    AriaCurrent,
+    AttrKey,
+    EncType,
+    FetchPriority,
+    PopoverMode,
+    PreloadMode,
+    SvgAttr,
+    SvgTag,
+    ThScope,
+    ascii_eq_ignore_case,
     is_valid_attr_name,
     is_valid_class_list,
     is_valid_custom_tag,
+    is_valid_html_comment,
     is_valid_id,
     is_valid_prefixed_attr,
 )
@@ -134,9 +144,10 @@ def test_custom_tag_and_validators() raises:
     assert_false(is_valid_attr_name("a>b"))
 
     assert_true(is_valid_class_list("card flex gap-2"))
+    assert_true(is_valid_class_list("[&>svg]:w-4 before:content-['*']"))
     assert_false(is_valid_class_list(""))
     assert_false(is_valid_class_list("   "))
-    assert_false(is_valid_class_list('bad"class'))
+    assert_false(is_valid_class_list("bad\nclass"))
 
     assert_true(is_valid_id("hero-1"))
     assert_false(is_valid_id("two words"))
@@ -146,6 +157,104 @@ def test_custom_tag_and_validators() raises:
     assert_true(is_valid_prefixed_attr("hx-get"))
     assert_false(is_valid_prefixed_attr("data-"))
     assert_false(is_valid_prefixed_attr("foo-bar"))
+
+    assert_true(ascii_eq_ignore_case("CLASS", "class"))
+    assert_true(ascii_eq_ignore_case("Data-ID", "data-id"))
+    assert_false(ascii_eq_ignore_case("href", "src"))
+
+    assert_true(is_valid_html_comment(""))
+    assert_true(is_valid_html_comment(" ok "))
+    assert_false(is_valid_html_comment(">bad"))
+    assert_false(is_valid_html_comment("->bad"))
+    assert_false(is_valid_html_comment("a--b"))
+    assert_false(is_valid_html_comment("bad-"))
+    assert_false(is_valid_html_comment("a<!--b"))
+
+
+def test_runtime_constrained_enum_wire_values() raises:
+    var dt = InputType.datetime_local
+    var tgt = LinkTarget.blank
+    var tgt_self = LinkTarget.self
+    var meth = HttpMethod.post
+    var btype = ButtonType.submit
+    var d = Dir.rtl
+    var load = LoadingMode.lazy
+    var dec = DecodingMode.async_
+    var co = CrossOrigin.use_credentials
+    var rp = ReferrerPolicy.no_referrer
+    var al = AriaLive.assertive
+    var enc = EncType.multipart
+    var fp = FetchPriority.high
+    var pl = PreloadMode.metadata
+    var sc = ThScope.col
+    var pm = PopoverMode.manual
+    var ac = AriaCurrent.page
+    var ac_t = AriaCurrent.true
+
+    assert_equal(String(dt), "datetime-local")
+    assert_equal(String(tgt), "_blank")
+    assert_equal(String(tgt_self), "_self")
+    assert_equal(String(meth), "post")
+    assert_equal(String(btype), "submit")
+    assert_equal(String(d), "rtl")
+    assert_equal(String(load), "lazy")
+    assert_equal(String(dec), "async")
+    assert_equal(String(co), "use-credentials")
+    assert_equal(String(rp), "no-referrer")
+    assert_equal(String(al), "assertive")
+    assert_equal(String(enc), "multipart/form-data")
+    assert_equal(
+        EncType.wire_value[.urlencoded](), "application/x-www-form-urlencoded"
+    )
+    assert_equal(EncType.wire_value[.plain](), "text/plain")
+    assert_equal(String(fp), "high")
+    assert_equal(String(pl), "metadata")
+    assert_equal(String(sc), "col")
+    assert_equal(String(pm), "manual")
+    assert_equal(String(ac), "page")
+    assert_equal(String(ac_t), "true")
+    assert_equal(AriaCurrent.wire_value[.false](), "false")
+
+
+def test_svg_vocab_and_new_html_attrs() raises:
+    assert_equal(SvgTag.wire_name[.path](), "path")
+    assert_equal(SvgTag.wire_name[.clip_path](), "clipPath")
+    assert_equal(SvgTag.wire_name[.clipPath](), "clipPath")
+    assert_equal(SvgTag.wire_name[.linear_gradient](), "linearGradient")
+    assert_equal(SvgTag.wire_name[.radial_gradient](), "radialGradient")
+    assert_equal(SvgTag.open_tag[.g](), "<g>")
+    assert_equal(SvgTag.close_tag[.clip_path](), "</clipPath>")
+    assert_equal(String(SvgTag.linear_gradient), "linearGradient")
+    assert_true(SvgTag.from_name("clipPath") == SvgTag.clip_path)
+    assert_true(SvgTag.from_name("path") == SvgTag.path)
+    assert_true(SvgTag.from_name("div") is None)
+
+    assert_equal(SvgAttr.wire_name[.view_box](), "viewBox")
+    assert_equal(SvgAttr.wire_name[.viewBox](), "viewBox")
+    assert_equal(
+        SvgAttr.wire_name[.preserve_aspect_ratio](), "preserveAspectRatio"
+    )
+    assert_equal(SvgAttr.wire_name[.gradient_units](), "gradientUnits")
+    assert_equal(SvgAttr.wire_name[.stroke_width](), "stroke-width")
+    assert_equal(SvgAttr.wire_name[.clip_path](), "clip-path")
+    assert_equal(SvgAttr.attr_prefix[.d](), ' d="')
+    assert_equal(String(SvgAttr.view_box), "viewBox")
+    assert_true(SvgAttr.from_name("viewBox") == SvgAttr.view_box)
+    assert_true(SvgAttr.from_name("stroke-width") == SvgAttr.stroke_width)
+
+    assert_equal(ValueAttr.wire_name[.property](), "property")
+    assert_equal(ValueAttr.wire_name[.popover](), "popover")
+    assert_equal(ValueAttr.wire_name[.hidden](), "hidden")
+    assert_equal(ValueAttr.wire_name[.hreflang](), "hreflang")
+    assert_equal(ValueAttr.wire_name[.aria_required](), "aria-required")
+    assert_equal(ValueAttr.wire_name[.accesskey](), "accesskey")
+    assert_equal(
+        ValueAttr.wire_name[.aria_roledescription](), "aria-roledescription"
+    )
+    assert_equal(BoolAttr.wire_name[.download](), "download")
+    assert_equal(BoolAttr.wire_name[.defer](), "defer")
+    assert_true(ValueAttr.from_name("property") == ValueAttr.property)
+    assert_true(BoolAttr.from_name("download") == BoolAttr.download)
 
 
 def test_unions() raises:

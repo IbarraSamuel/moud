@@ -1,4 +1,6 @@
-"""Closed compile-time IR (`ErrorKind`, `CompileError`, `TemplateOp`, `CompileOutcome`)."""
+"""Closed compile-time IR (`ErrorKind`, `CompileError`, `SlotMode`, `FieldPath`, `TemplateOp`, `CompiledPlan`, `CompileOutcome`)."""
+
+from std.utils import StaticTuple
 
 
 __enum ErrorKind(Writable):
@@ -33,11 +35,22 @@ __enum ErrorKind(Writable):
     case nested_for_not_supported
     case invalid_slot_syntax
     case max_nesting_exceeded
+    case bool_attr_value_slot
+    case unrenderable_attr_field
+    case field_path_too_deep
+    case non_enum_match_field
+    case unknown_match_case
+    case duplicate_match_case
+    case non_exhaustive_match
+    case invalid_match_binding
+    case unmatched_directive
+    case invalid_positional_index
+    case max_scope_depth_exceeded
 
 
 @fieldwise_init
 struct CompileError(Copyable, Deinitable, Movable, Writable):
-    """Structured compile-time diagnostic with exact template `line:col` location.
+    """Structured compile-time diagnostic with exact template `line:col` and source excerpt.
     """
 
     var kind: ErrorKind
@@ -45,9 +58,10 @@ struct CompileError(Copyable, Deinitable, Movable, Writable):
     var col: Int
     var token: String
     var hint: String
+    var source_line: String
 
     def format_diagnostic(self) -> String:
-        return String(
+        var out = String(
             "moud template compile error at line ",
             self.line,
             ", col ",
@@ -59,40 +73,132 @@ struct CompileError(Copyable, Deinitable, Movable, Writable):
             "' — ",
             self.hint,
         )
+        if self.source_line.byte_length() > 0:
+            var line_str = String(self.line)
+            var line_w = line_str.byte_length()
+            out += "\n  "
+            out += line_str
+            out += " | "
+            out += self.source_line
+            out += "\n  "
+            for _ in range(line_w):
+                out += " "
+            out += " | "
+            var caret_pad = max(self.col - 1, 0)
+            for _ in range(caret_pad):
+                out += " "
+            out += "^"
+        return out^
+
+
+__enum SlotMode(Writable):
+    """Escaping and rendering context for an interpolated template slot."""
+
+    case html_text
+    case html_attr
+    case raw_html
+    case raw_script
+    case raw_style
+
+
+@fieldwise_init
+struct FieldPath(
+    Equatable, ImplicitlyCopyable, TrivialRegisterPassable, Writable
+):
+    """Compact compile-time value path across root struct or active `@for`/`@match` scopes.
+
+    `scope` encoding:
+    - `0`: root struct `T`
+    - `1..4`: active scope binding slot `0..3` (`@for` item or `@match` payload)
+    - `11..14`: loop index `Int` for active `@for` slot `0..3`
+
+    `depth` (`0..4`) gives the number of `.field` hops in `(f0, f1, f2, f3)`.
+    """
+
+    var scope: UInt8
+    var depth: UInt8
+    var f0: UInt16
+    var f1: UInt16
+    var f2: UInt16
+    var f3: UInt16
+
+    @staticmethod
+    def root() -> Self:
+        return Self(0, 0, 0, 0, 0, 0)
+
+    @staticmethod
+    def scoped(scope: UInt8) -> Self:
+        return Self(scope, 0, 0, 0, 0, 0)
+
+    def with_field(self, idx: UInt16) -> Self:
+        var res = self
+        if res.depth == 0:
+            res.f0 = idx
+        elif res.depth == 1:
+            res.f1 = idx
+        elif res.depth == 2:
+            res.f2 = idx
+        elif res.depth == 3:
+            res.f3 = idx
+        res.depth += 1
+        return res
+
+    @inline(.always)
+    def field_at(self, step: Int) -> Int:
+        if step == 0:
+            return Int(self.f0)
+        elif step == 1:
+            return Int(self.f1)
+        elif step == 2:
+            return Int(self.f2)
+        else:
+            return Int(self.f3)
 
 
 __union TemplateOp(
     Equatable, ImplicitlyCopyable, TrivialRegisterPassable, Writable
 ):
-    """Trivial compile-time template IR unrolled via `comptime match` (zero runtime VM).
+    """Trivial compile-time template IR unrolled via flat `comptime for` (zero runtime VM).
     """
 
-    # (byte_offset, byte_len) inside global_constant `.rodata` byte array
+    # Static HTML bytes: (byte_offset, byte_len) inside global_constant `.rodata`
     case static_slice(UInt32, UInt32)
-    # Positional argument slot: (arg_idx, is_raw)
-    case arg_slot(UInt16, Bool)
-    # Root struct field slot: (field_idx, is_raw)
-    case field_slot(UInt16, Bool)
-    # 2-level nested root struct field slot `a.b`: (parent_idx, child_idx, is_raw)
-    case nested_field_slot(UInt16, UInt16, Bool)
-    # Active `@for` loop variable `{item}`: (is_raw)
-    case loop_var_slot(Bool)
-    # Active `@for` loop variable field `{item.sub}`: (sub_field_idx, is_raw)
-    case loop_var_field_slot(UInt16, Bool)
-    # Conditional boolean attribute `disabled?={flag}` on root: (attr_off, attr_len, field_idx)
-    case bool_attr_slot(UInt32, UInt32, UInt16)
-    # Optional value attribute `title?={maybe}` on root: (prefix_off, prefix_len, field_idx)
-    case opt_attr_slot(UInt32, UInt32, UInt16)
-    # Conditional boolean attribute `disabled?={item.flag}` in loop: (attr_off, attr_len, sub_idx)
-    case loop_bool_attr_slot(UInt32, UInt32, UInt16)
-    # Optional value attribute `title?={item.maybe}` in loop: (prefix_off, prefix_len, sub_idx)
-    case loop_opt_attr_slot(UInt32, UInt32, UInt16)
-    # `@if field { then } @else { else }`: (field_idx, then_s, then_e, else_s, else_e)
-    case if_block(UInt16, UInt16, UInt16, UInt16, UInt16)
-    # `@if item.field { then } @else { else }`: (sub_idx, then_s, then_e, else_s, else_e)
-    case loop_if_block(UInt16, UInt16, UInt16, UInt16, UInt16)
-    # `@for item in list_field { body }`: (list_field_idx, body_s, body_e)
-    case for_block(UInt16, UInt16, UInt16)
+    # Positional argument slot: (arg_idx, mode)
+    case arg_slot(UInt16, SlotMode)
+    # Positional conditional boolean attr `disabled?={}`: (rodata_off, rodata_len, arg_idx)
+    case pos_bool_attr(UInt32, UInt32, UInt16)
+    # Positional optional value attr `title?={}`: (prefix_off, prefix_len, arg_idx)
+    case pos_opt_attr(UInt32, UInt32, UInt16)
+    # Positional conditional class `.active?={}` inside `class_attr`: (cls_off, cls_len, arg_idx)
+    case pos_cond_class(UInt32, UInt32, UInt16)
+    # Positional dynamic class `class={}` inside `class_attr`: (arg_idx)
+    case pos_dyn_class(UInt16)
+    # Positional optional class `class?={}` inside `class_attr`: (arg_idx)
+    case pos_opt_class(UInt16)
+    # Unified struct/loop/match value slot: (path, mode)
+    case path_slot(FieldPath, SlotMode)
+    # Conditional boolean attribute `disabled?={path}`: (attr_off, attr_len, path)
+    case bool_attr(UInt32, UInt32, FieldPath)
+    # Optional value attribute `title?={path}`: (prefix_off, prefix_len, path)
+    case opt_attr(UInt32, UInt32, FieldPath)
+    # Dynamic merged class attribute: (static_cls_off, static_cls_len, parts_s, parts_e)
+    case class_attr(UInt32, UInt32, UInt16, UInt16)
+    # Conditional class `.active?={path}` inside `class_attr`: (cls_off, cls_len, path)
+    case cond_class(UInt32, UInt32, FieldPath)
+    # Dynamic class `class={path}` inside `class_attr`: (path)
+    case dyn_class(FieldPath)
+    # Optional class `class?={path}` inside `class_attr`: (path)
+    case opt_class(FieldPath)
+    # Compound class `class=("a " {slot})` inside `class_attr`: (body_s, body_e)
+    case compound_class(UInt16, UInt16)
+    # `@if [not] path { then } @else { else }`: (path, negate, then_s, then_e, else_s, else_e)
+    case if_block(FieldPath, Bool, UInt16, UInt16, UInt16, UInt16)
+    # `@for [i,] item in path { body } [@empty { empty }]`: (path, slot, body_s, body_e, empty_s, empty_e)
+    case for_block(FieldPath, UInt8, UInt16, UInt16, UInt16, UInt16)
+    # `@match path { arms... }`: (path, slot, arms_s, arms_e)
+    case match_block(FieldPath, UInt8, UInt16, UInt16)
+    # Match arm entry in `[arms_s..arms_e)`: (case_idx [-1 = wildcard `_`], has_binding, body_s, body_e)
+    case match_arm(Int16, Bool, UInt16, UInt16)
 
 
 @fieldwise_init
@@ -102,7 +208,20 @@ struct CompiledHeader(ImplicitlyCopyable, TrivialRegisterPassable):
 
     var byte_len: Int
     var op_count: Int
+    var root_start: Int
+    var root_end: Int
     var slot_count: Int
+
+
+@fieldwise_init
+struct CompiledPlan[buf_len: Int, arr_len: Int](
+    ImplicitlyCopyable, TrivialRegisterPassable
+):
+    """Combined Pass 2 output holding both `.rodata` bytes and flat-block IR ops.
+    """
+
+    var bytes: StaticTuple[Byte, Self.buf_len]
+    var ops: StaticTuple[TemplateOp, Self.arr_len]
 
 
 __union CompileOutcome(Copyable, Deinitable, Movable):
@@ -118,6 +237,13 @@ __union CompileOutcome(Copyable, Deinitable, Movable):
                 return True
             case .err(_):
                 return False
+
+    def byte_len_or_zero(self) -> Int:
+        match self:
+            case .ok(h):
+                return h.byte_len
+            case .err(_):
+                return 0
 
     def error_message(self) -> String:
         match self:
