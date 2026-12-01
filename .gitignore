@@ -1,0 +1,15 @@
+# Build & precompiled Mojo artifacts
+package/
+*.mojoc
+*.mojopkg
+*.so
+*.dylib
+*.o
+
+# Environments & caches
+.pixi/
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.DS_Store
