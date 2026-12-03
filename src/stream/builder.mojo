@@ -1,5 +1,6 @@
 """Layer 2b: Linear RAII `with`-block streaming HTML builder & DOM-Stream bridge."""
 
+from std.collections import ImmSpan
 from std.collections.string.string_span import get_static_string
 from std.reflection import reflect
 
@@ -55,7 +56,9 @@ struct TagScope[tag: ContainerTag, W: Writer, origin: MutOrigin](
             self._writer[].write_string(StaticString(">"))
 
     @inline(.always)
-    def __enter__(mut self) -> HtmlStream[Self.W, Self.origin]:
+    def __enter__(
+        mut self,
+    ) -> HtmlStream[Self.W, Self.origin] __accesses(none Self.origin):
         return HtmlStream[Self.W, Self.origin](self._writer)
 
     @inline(.always)
@@ -91,7 +94,9 @@ struct CustomTagScope[name: StaticString, W: Writer, origin: MutOrigin](
             self._writer[].write_string(StaticString(">"))
 
     @inline(.always)
-    def __enter__(mut self) -> HtmlStream[Self.W, Self.origin]:
+    def __enter__(
+        mut self,
+    ) -> HtmlStream[Self.W, Self.origin] __accesses(none Self.origin):
         return HtmlStream[Self.W, Self.origin](self._writer)
 
     @inline(.always)
@@ -105,7 +110,9 @@ struct HtmlStream[W: Writer, origin: MutOrigin](Movable):
     var _writer: MutPointer[Self.W, Self.origin]
 
     @inline(.always)
-    def __init__(out self, writer: MutPointer[Self.W, Self.origin]):
+    def __init__(
+        out self, writer: MutPointer[Self.W, Self.origin]
+    ) __accesses(none Self.origin):
         self._writer = writer
 
     @inline(.always)
@@ -332,34 +339,53 @@ def html_stream[
 # ===-----------------------------------------------------------------------===#
 
 
-def _dyn_writer_trampoline[W: Writer](addr: Int, s: StringSpan):
-    MutPointer[W, MutUntrackedOrigin](unsafe_from_address=addr)[].write_string(
-        s
-    )
+def _dyn_writer_trampoline[
+    W: Writer
+](ptr: MutPointer[NoneType, MutUntrackedOrigin], s: StringSpan):
+    # SAFETY: `_write_fn` is always paired with a `_ptr` originally bitcast from
+    # a live `MutPointer[W, ...]`.
+    ptr.unsafe_bitcast[W]()[].write_string(s)
 
 
-struct DynWriter(Writer):
+struct DynWriter[origin: MutOrigin = MutUntrackedOrigin](Writer):
     """Stack-only 16-byte type-erased `Writer` handle (zero heap allocations).
 
-    Intended as an opt-in escape hatch for `stream_node` / `each_stream`
-    closures where monomorphized `each(items)` / `each_el[.li](items)` do not
-    fit; incurs one indirect call per `write_string`.
+    Tracks the borrowed writer's `MutOrigin` when used directly (`DynWriter(w)`),
+    avoiding `Int` address laundering. Intended as an opt-in escape hatch for
+    `stream_node` / `each_stream` closures where monomorphized `each(items)` /
+    `each_el[.li](items)` do not fit; incurs one indirect call per `write_string`.
     """
 
-    var _addr: Int
-    var _write_fn: def(Int, StringSpan) thin -> None
+    var _ptr: MutPointer[NoneType, Self.origin]
+    var _write_fn: def(
+        MutPointer[NoneType, MutUntrackedOrigin], StringSpan
+    ) thin -> None
 
     @inline(.always)
-    def __init__[W: Writer](out self, mut inner: W):
-        self._addr = Int(Pointer(to=inner))
+    def __init__[
+        W: Writer
+    ](out self, inner: MutPointer[W, Self.origin]) __accesses(none Self.origin):
+        # SAFETY: Opaque type-erased pointer paired with `_dyn_writer_trampoline[W]`.
+        self._ptr = inner.unsafe_bitcast[NoneType]()
+        self._write_fn = _dyn_writer_trampoline[W]
+
+    @inline(.always)
+    def __init__[W: Writer](out self, ref[Self.origin] inner: W):
+        # SAFETY: Opaque type-erased pointer paired with `_dyn_writer_trampoline[W]`.
+        self._ptr = Pointer(to=inner).unsafe_bitcast[NoneType]()
         self._write_fn = _dyn_writer_trampoline[W]
 
     @inline(.always)
     def write_string(mut self, string: StringSpan):
-        self._write_fn(self._addr, string)
+        # SAFETY: `self._ptr` remains valid for the duration of this call.
+        self._write_fn(
+            self._ptr.unsafe_origin_cast[MutUntrackedOrigin](), string
+        )
 
 
-comptime AnyStream = HtmlStream[DynWriter, MutUntrackedOrigin]
+comptime AnyStream = HtmlStream[
+    DynWriter[MutUntrackedOrigin], MutUntrackedOrigin
+]
 """Type-erased `HtmlStream` alias passed to `stream_node` and `each_stream` closures."""
 
 
@@ -378,11 +404,13 @@ struct StreamNode[F: def(mut AnyStream) -> None](
         self._fn = f^
 
     def render_to(self, mut writer: Some[Writer]):
-        var dw = DynWriter(writer)
+        # SAFETY: `writer` and `dw` remain pinned on this stack frame for the
+        # entire synchronous `self._fn(s)` call (`_ = dw` extends `dw` past it).
+        var dw = DynWriter[MutUntrackedOrigin](
+            Pointer(to=writer).unsafe_origin_cast[MutUntrackedOrigin]()
+        )
         var s = AnyStream(
-            MutPointer[DynWriter, MutUntrackedOrigin](
-                unsafe_from_address=Int(Pointer(to=dw))
-            )
+            Pointer(to=dw).unsafe_origin_cast[MutUntrackedOrigin]()
         )
         self._fn(s)
         _ = dw
@@ -406,19 +434,23 @@ struct EachStream[
     to a closure (no return type annotation or item copies required).
     """
 
-    var items: Span[Self.T, Self.origin]
+    var items: ImmSpan[Self.T, Self.origin]
     var _fn: Self.F
 
-    def __init__(out self, items: Span[Self.T, Self.origin], var f: Self.F):
+    def __init__(
+        out self, items: ImmSpan[Self.T, Self.origin], var f: Self.F
+    ) __accesses(none Self.origin):
         self.items = items
         self._fn = f^
 
     def render_to(self, mut writer: Some[Writer]):
-        var dw = DynWriter(writer)
+        # SAFETY: `writer` and `dw` remain pinned on this stack frame for the
+        # entire synchronous loop (`_ = dw` extends `dw` past it).
+        var dw = DynWriter[MutUntrackedOrigin](
+            Pointer(to=writer).unsafe_origin_cast[MutUntrackedOrigin]()
+        )
         var s = AnyStream(
-            MutPointer[DynWriter, MutUntrackedOrigin](
-                unsafe_from_address=Int(Pointer(to=dw))
-            )
+            Pointer(to=dw).unsafe_origin_cast[MutUntrackedOrigin]()
         )
         for i in range(len(self.items)):
             self._fn(self.items[i], s)
@@ -427,7 +459,7 @@ struct EachStream[
 
 def each_stream[
     T: AnyType, F: def(T, mut AnyStream) -> None, origin: ImmOrigin
-](items: Span[T, origin], var f: F) -> EachStream[T, F, origin]:
+](items: ImmSpan[T, origin], var f: F) -> EachStream[T, F, origin]:
     """Stream each item in `items` via a `(item, mut s: AnyStream)` closure."""
     return EachStream[T, F, origin](items, f^)
 

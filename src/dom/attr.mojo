@@ -83,7 +83,7 @@ trait HtmlAttr(AttrPack):
 
 
 struct StaticAttr[key: ValueAttr, val: StaticString](
-    HtmlAttr, ImplicitlyCopyable, TrivialRegisterPassable
+    HtmlAttr, TrivialRegisterPassable
 ):
     """Compile-time key-value attribute baked pre-escaped into `.rodata`."""
 
@@ -112,9 +112,7 @@ struct StaticAttr[key: ValueAttr, val: StaticString](
         pass
 
 
-struct StaticBoolAttr[key: BoolAttr](
-    HtmlAttr, ImplicitlyCopyable, TrivialRegisterPassable
-):
+struct StaticBoolAttr[key: BoolAttr](HtmlAttr, TrivialRegisterPassable):
     """Compile-time boolean attribute (` disabled`) baked into `.rodata`."""
 
     comptime is_static = True
@@ -141,7 +139,7 @@ struct StaticBoolAttr[key: BoolAttr](
 
 
 struct StaticCustomAttr[name: StaticString, val: StaticString](
-    HtmlAttr, ImplicitlyCopyable, TrivialRegisterPassable
+    HtmlAttr, TrivialRegisterPassable
 ):
     """Compile-time validated custom/prefixed attribute baked into `.rodata`."""
 
@@ -173,7 +171,7 @@ struct StaticCustomAttr[name: StaticString, val: StaticString](
 
 
 struct StaticSvgAttr[key: SvgAttr, val: StaticString](
-    HtmlAttr, ImplicitlyCopyable, TrivialRegisterPassable
+    HtmlAttr, TrivialRegisterPassable
 ):
     """Compile-time SVG attribute baked pre-escaped into `.rodata`."""
 
@@ -270,7 +268,7 @@ struct OptAttr[key: ValueAttr, V: Writable & Movable & Deinitable](
 
     @inline(.always)
     def write_dynamic(self, mut writer: Some[Writer]):
-        if case .Some(ref v) = self.value:
+        if case .some(ref v) = self.value:
             writer.write_string(ValueAttr.attr_prefix[Self.key]())
             var esc = EscapingWriter(writer)
             v.write_to(esc)
@@ -281,9 +279,7 @@ struct OptAttr[key: ValueAttr, V: Writable & Movable & Deinitable](
         self.write_dynamic(writer)
 
 
-struct DynBoolAttr[key: BoolAttr](
-    HtmlAttr, ImplicitlyCopyable, TrivialRegisterPassable
-):
+struct DynBoolAttr[key: BoolAttr](HtmlAttr, TrivialRegisterPassable):
     """Runtime boolean attribute: emits ` key` when `True`, nothing when `False`.
     """
 
@@ -383,7 +379,7 @@ struct OptCustomAttr[name: StaticString, V: Writable & Movable & Deinitable](
 
     @inline(.always)
     def write_dynamic(self, mut writer: Some[Writer]):
-        if case .Some(ref v) = self.value:
+        if case .some(ref v) = self.value:
             writer.write_string(get_static_string[" ", Self.name, '="']())
             var esc = EscapingWriter(writer)
             v.write_to(esc)
@@ -462,6 +458,7 @@ def _write_class_token[
             SomeTuple == Tuple[*InnerTypes] and InnerTypes.length == 1
         )
         if value._get_enum_discriminant() == 1:
+            # SAFETY: Discriminant `1` selects `Optional.some`'s payload tuple.
             ref payload = value._unsafe_get_enum_payload[1]()
             _write_class_token(payload[0], started, writer)
     elif T == String:
@@ -499,16 +496,16 @@ def _write_class_token[
         )
 
 
-struct ClassToggle[origin: ImmOrigin](
-    ImplicitlyCopyable, TrivialRegisterPassable, _ClassPart
-):
+struct ClassToggle[origin: ImmOrigin](TrivialRegisterPassable, _ClassPart):
     """Conditional CSS class token emitted only when `cond` is `True`."""
 
     var cond: Bool
     var name: StringSpan[Self.origin]
 
     @inline(.always)
-    def __init__(out self, cond: Bool, name: StringSpan[Self.origin]):
+    def __init__(
+        out self, cond: Bool, name: StringSpan[Self.origin]
+    ) __accesses(none Self.origin):
         self.cond = cond
         self.name = name
 
@@ -1053,7 +1050,7 @@ def aria_current(val: AriaCurrent) -> DynAttr[.aria_current, AriaCurrent]:
 # ===-----------------------------------------------------------------------===#
 
 
-struct NoAttrs(AttrPack, ImplicitlyCopyable, TrivialRegisterPassable):
+struct NoAttrs(AttrPack, TrivialRegisterPassable):
     """Empty attribute pack (zero size, zero runtime work)."""
 
     comptime folded_static_html = StaticString("")

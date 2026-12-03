@@ -1,5 +1,6 @@
 """Zero-allocation control-flow combinators (`when`, `when_lazy`, `when_some`, `either`, `either_lazy`, `each`, `each_el`)."""
 
+from std.collections import ImmSpan
 from std.collections.string.string_span import get_static_string
 from std.reflection import reflect
 
@@ -105,7 +106,7 @@ struct WhenSome[
 
     @inline(.always)
     def render_to(self, mut writer: Some[Writer]):
-        if case .Some(ref v) = self._opt[]:
+        if case .some(ref v) = self._opt[]:
             var node = self.render_fn(v)
             write_html_value(node, writer)
 
@@ -195,14 +196,18 @@ def either_lazy[
 
 
 struct EachDirect[T: AnyType, origin: ImmOrigin](
-    ImplicitlyCopyable, Render, TrivialRegisterPassable
+    Render, TrivialRegisterPassable
 ):
     """Zero-callback, zero-copy loop combinator rendering each `T` directly."""
 
-    var items: Span[Self.T, Self.origin]
+    var items: ImmSpan[Self.T, Self.origin]
 
-    def __init__(out self, items: Span[Self.T, Self.origin]):
-        comptime assert is_html_value_renderable[Self.T](), String(
+    def __init__(
+        out self, items: ImmSpan[Self.T, Self.origin]
+    ) __accesses(none Self.origin):
+        comptime assert is_html_value_renderable[
+            Self.T
+        ](), (
             t"each() element type '{reflect[Self.T].name()}' is not renderable."
         )
         self.items = items
@@ -229,15 +234,17 @@ struct EachEl[tag: ContainerTag, A: AttrPack, T: AnyType, origin: ImmOrigin](
     comptime _close_tag = ContainerTag.close_tag[Self.tag]()
 
     var attrs: Self.A
-    var items: Span[Self.T, Self.origin]
+    var items: ImmSpan[Self.T, Self.origin]
 
     def __init__(
-        out self, var attrs: Self.A, items: Span[Self.T, Self.origin]
-    ) where conforms_to(Self.A, Movable):
+        out self, var attrs: Self.A, items: ImmSpan[Self.T, Self.origin]
+    ) where conforms_to(Self.A, Movable) __accesses(none Self.origin):
         comptime assert (
             not Self.tag.is_raw_text()
         ), "each_el does not support raw-text tags (.script/.style)."
-        comptime assert is_html_value_renderable[Self.T](), String(
+        comptime assert is_html_value_renderable[
+            Self.T
+        ](), (
             t"each_el() item type '{reflect[Self.T].name()}' is not renderable."
         )
         self.attrs = attrs^
@@ -264,15 +271,15 @@ struct Each[
     """Lazy zero-allocation loop combinator streaming `render_fn(item)` per element.
     """
 
-    var items: Span[Self.T, Self.origin]
+    var items: ImmSpan[Self.T, Self.origin]
     var render_fn: Self.F
 
     def __init__(
-        out self, items: Span[Self.T, Self.origin], var render_fn: Self.F
-    ):
-        comptime assert is_html_value_renderable[Self.R](), String(
-            t"each() return type '{reflect[Self.R].name()}' is not renderable."
-        )
+        out self, items: ImmSpan[Self.T, Self.origin], var render_fn: Self.F
+    ) __accesses(none Self.origin):
+        comptime assert is_html_value_renderable[
+            Self.R
+        ](), t"each() return type '{reflect[Self.R].name()}' is not renderable."
         self.items = items
         self.render_fn = render_fn^
 
@@ -284,7 +291,7 @@ struct Each[
 
 def each[
     T: AnyType, origin: ImmOrigin
-](items: Span[T, origin]) -> EachDirect[T, origin]:
+](items: ImmSpan[T, origin]) -> EachDirect[T, origin]:
     """Stream each renderable item in `items` directly with zero copies and no callback.
     """
     return EachDirect[T, origin](items)
@@ -303,7 +310,7 @@ def each[
     R: Movable & Deinitable,
     F: def(T) -> R,
     origin: ImmOrigin,
-](items: Span[T, origin], var render_fn: F) -> Each[T, R, F, origin]:
+](items: ImmSpan[T, origin], var render_fn: F) -> Each[T, R, F, origin]:
     """Stream HTML rendered by `render_fn` for every item in `items` with zero temp buffers.
     """
     return Each[T, R, F, origin](items, render_fn^)
@@ -322,7 +329,7 @@ def each[
 
 def each_el[
     tag: ContainerTag, T: AnyType, origin: ImmOrigin
-](items: Span[T, origin]) -> EachEl[tag, NoAttrs, T, origin]:
+](items: ImmSpan[T, origin]) -> EachEl[tag, NoAttrs, T, origin]:
     """Wrap each item of `items` in `<tag>...</tag>` with zero copies and no callback.
     """
     return EachEl[tag, NoAttrs, T, origin](NoAttrs(), items)
@@ -338,7 +345,7 @@ def each_el[
 
 def each_el[
     A: AttrPack & Movable, //, tag: ContainerTag, T: AnyType, origin: ImmOrigin
-](var attrs: A, items: Span[T, origin]) -> EachEl[tag, A, T, origin]:
+](var attrs: A, items: ImmSpan[T, origin]) -> EachEl[tag, A, T, origin]:
     """Wrap each item of `items` in `<tag ...>...</tag>` with validated attributes.
     """
     return EachEl[tag, A, T, origin](attrs^, items)

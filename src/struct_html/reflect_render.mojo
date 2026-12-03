@@ -1,5 +1,6 @@
 """Struct-to-HTML public entry points (`struct_to_html`, `write_struct_html`, `table_of`)."""
 
+from std.collections import ImmSpan
 from std.collections.string.string_span import get_static_string
 from std.reflection import reflect
 
@@ -85,8 +86,8 @@ struct TableView[
     origin: ImmOrigin,
     cls: StaticString = "",
     id: StaticString = "",
-](Copyable, Deinitable, Movable, Render):
-    """Zero-cost HTML `<table>` renderer for any slice (or `List`) of structs `Span[T, origin]`.
+](Copyable, Render):
+    """Zero-cost HTML `<table>` renderer for any slice (or `List`) of structs `ImmSpan[T, origin]`.
 
     The entire `<table ...><thead><tr><th>...</th></tr></thead><tbody>` header is
     computed from `reflect[T]` (including `Label[...]` and `Flatten()`) at compile
@@ -99,18 +100,20 @@ struct TableView[
     ]()
     comptime static_size_hint = Self._header_html.byte_length() + 16
 
-    var rows: Span[Self.T, Self.origin]
+    var rows: ImmSpan[Self.T, Self.origin]
 
-    def __init__(out self, rows: Span[Self.T, Self.origin]):
+    def __init__(
+        out self, rows: ImmSpan[Self.T, Self.origin]
+    ) __accesses(none Self.origin):
         validate_struct_html_annotations[Self.T]()
         comptime if Self.id.byte_length() > 0:
-            comptime assert is_valid_id(Self.id), String(
-                t"Invalid HTML id in table_of[id='{Self.id}']."
-            )
+            comptime assert is_valid_id(
+                Self.id
+            ), t"Invalid HTML id in table_of[id='{Self.id}']."
         comptime if Self.cls.byte_length() > 0:
-            comptime assert is_valid_class_list(Self.cls), String(
-                t"Invalid CSS class list in table_of[cls='{Self.cls}']."
-            )
+            comptime assert is_valid_class_list(
+                Self.cls
+            ), t"Invalid CSS class list in table_of[cls='{Self.cls}']."
         self.rows = rows
 
     def render_to(self, mut writer: Some[Writer]):
@@ -130,7 +133,7 @@ def table_of[
     //,
     cls: StaticString = "",
     id: StaticString = "",
-](rows: Span[T, origin]) -> TableView[T, origin, cls, id]:
+](rows: ImmSpan[T, origin]) -> TableView[T, origin, cls, id]:
     """Create a zero-cost `Render` HTML table from a slice (or `List`) of structs.
     """
     return TableView[T, origin, cls, id](rows)
