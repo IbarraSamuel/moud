@@ -42,7 +42,7 @@ All layers share **Layer 0** as the single source of truth via `EnumLike._enum_c
 
 ## Requirements & Setup
 
-`moud` targets nightly **Mojo `1.3.0.dev`** (uses native `__enum`, `__union`, `not Deinitable` linear types, `__extension`, `reflect[T]`, and `@__annotation`) and is managed with [Pixi](https://pixi.sh).
+`moud` targets nightly **Mojo `1.3.0.dev2026120205`** (uses native `__enum`, `__union`, `not Deinitable` linear types, `__extension`, `reflect[T]`, `@__annotation`, `__accesses(...)`, `ImmSpan`, and unified closures) and is managed with [Pixi](https://pixi.sh).
 
 ```bash
 git clone git@github.com:IbarraSamuel/moud.git
@@ -173,7 +173,7 @@ var html_table = render_to_string(table_of[id="grid", cls="data-grid"](Span(rows
 # <table id="grid" class="data-grid"><thead><tr><th>ID</th><th>Title</th></tr></thead><tbody>...
 ```
 
-> **Note on self-recursive structs**: Self-recursive structs (e.g., `TreeNode` containing `List[TreeNode]`) work with the default reflected `Render` implementation once the struct defines an explicit `__deinit__` (required by Mojo for recursive `List` ownership); `Render.static_size_hint` is non-recursive and safe on recursive types.
+> **Note on self-recursive structs**: Self-recursive structs (e.g., `TreeNode` containing `List[TreeNode]`) work directly with `@fieldwise_init` and the default reflected `Render` implementation (no manual `__deinit__` required); `Render.static_size_hint` is non-recursive and safe on recursive types.
 
 ---
 

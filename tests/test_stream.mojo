@@ -1,6 +1,6 @@
 """Tests for Layer 2b: linear RAII `with`-block streaming HTML builder."""
 
-from std.testing import TestSuite, assert_equal
+from std.testing import TestSuite, assert_equal, assert_raises
 
 from moud import (
     attr,
@@ -78,10 +78,8 @@ def _raising_stream_helper(mut out: String) raises:
 
 def test_streaming_raii_closes_on_raise() raises:
     var out = String()
-    try:
+    with assert_raises[Error]():
         _raising_stream_helper(out)
-    except:
-        pass
     assert_equal(out, '<div class="err"><p>before</p></div>')
 
 

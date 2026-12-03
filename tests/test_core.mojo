@@ -18,7 +18,6 @@ from moud import (
 from moud.core import (
     _DictVisit,
     _DictVisitor,
-    _ItemVisitor,
     _RefVisit,
     borrow,
     comment,
@@ -37,7 +36,7 @@ struct Badge(Copyable, Movable, Render):
 
     def render_to(self, mut writer: Some[Writer]):
         writer.write_string(StaticString('<span class="badge">'))
-        var esc = EscapingWriter(Pointer(to=writer))
+        var esc = EscapingWriter(writer)
         self.label.write_to(esc)
         writer.write_string(StaticString("</span>"))
 
@@ -78,21 +77,21 @@ def test_comptime_escaping() raises:
 
 def test_raw_text_writer_guards_split_closing_tag() raises:
     var js_out = String()
-    var js_w = RawTextWriter[.script](Pointer(to=js_out))
+    var js_w = RawTextWriter[.script](js_out)
     js_w.write_string("const s = '<")
     js_w.write_string("/script>'; if (a < b) { }")
     js_w.flush()
     assert_equal(js_out, "const s = '<\\/script>'; if (a < b) { }")
 
     var css_out = String()
-    var css_w = RawTextWriter[.style](Pointer(to=css_out))
+    var css_w = RawTextWriter[.style](css_out)
     css_w.write_string("body { content: '</style>'; }")
     css_w.flush()
     assert_equal(css_out, "body { content: '\\3c /style>'; }")
 
     # Trailing '<' without '/' must still flush cleanly
     var trail_out = String()
-    var trail_w = RawTextWriter[.script](Pointer(to=trail_out))
+    var trail_w = RawTextWriter[.script](trail_out)
     trail_w.write_string("x <")
     trail_w.flush()
     assert_equal(trail_out, "x <")
@@ -172,23 +171,6 @@ struct _MoveOnlyItem(Movable):
 
     def __init__(out self, val: Int):
         self.val = val
-
-
-struct _TestSeqVisitor(_ItemVisitor):
-    var sum: Int
-    var copies: Int
-
-    def __init__(out self):
-        self.sum = 0
-        self.copies = 0
-
-    def visit[Item: AnyType](mut self, item: Item):
-        comptime if Item == _MoveOnlyItem:
-            self.sum += rebind[_MoveOnlyItem](item).val
-        elif Item == _CopyCountNode:
-            ref c = rebind[_CopyCountNode](item)
-            self.sum += 1
-            self.copies += c.copies
 
 
 struct _TestDictVisitor(_DictVisitor):
@@ -296,30 +278,48 @@ def test_ref_visit_zero_copy_and_move_only() raises:
     var move_list = List[_MoveOnlyItem]()
     move_list.append(_MoveOnlyItem(10))
     move_list.append(_MoveOnlyItem(25))
-    var v1 = _TestSeqVisitor()
-    move_list._visit_items(v1)
-    assert_equal(v1.sum, 35)
+    var sum1 = 0
 
-    var v2 = _TestSeqVisitor()
-    Span(move_list)._visit_items(v2)
-    assert_equal(v2.sum, 35)
+    def add_move1(item: _MoveOnlyItem) {mut sum1}:
+        sum1 += item.val
+
+    move_list._visit_items[_MoveOnlyItem](add_move1)
+    assert_equal(sum1, 35)
+
+    var sum2 = 0
+
+    def add_move2(item: _MoveOnlyItem) {mut sum2}:
+        sum2 += item.val
+
+    Span(move_list)._visit_items[_MoveOnlyItem](add_move2)
+    assert_equal(sum2, 35)
 
     var move_arr: Array[_MoveOnlyItem, 2] = [
         _MoveOnlyItem(4),
         _MoveOnlyItem(6),
     ]
-    var v3 = _TestSeqVisitor()
-    move_arr._visit_items(v3)
-    assert_equal(v3.sum, 10)
+    var sum3 = 0
+
+    def add_move3(item: _MoveOnlyItem) {mut sum3}:
+        sum3 += item.val
+
+    move_arr._visit_items[_MoveOnlyItem](add_move3)
+    assert_equal(sum3, 10)
 
     var copy_list = [
         _CopyCountNode(String("a")),
         _CopyCountNode(String("b")),
     ]
-    var v4 = _TestSeqVisitor()
-    copy_list._visit_items(v4)
-    assert_equal(v4.sum, 2)
-    assert_equal(v4.copies, 0)
+    var count4 = 0
+    var copies4 = 0
+
+    def count_copies(item: _CopyCountNode) {mut count4, mut copies4}:
+        count4 += 1
+        copies4 += item.copies
+
+    copy_list._visit_items[_CopyCountNode](count_copies)
+    assert_equal(count4, 2)
+    assert_equal(copies4, 0)
 
     var d = Dict[String, _CopyCountNode]()
     d["k1"] = _CopyCountNode(String("v1"))

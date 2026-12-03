@@ -438,27 +438,13 @@ struct ZeroCopyListBox(Copyable, Movable, Render):
     var items: List[CopyCountItem]
 
 
-struct TreeNode(Copyable, Deinitable, Movable, Render):
+@fieldwise_init
+struct TreeNode(Copyable, Render):
     @__annotation(Tag[.span]())
     var label: String
 
     @__annotation(Tag[.ul](), SkipIfEmpty())
     var children: List[Self]
-
-    def __init__(out self, var label: String, var children: List[Self]):
-        self.label = label^
-        self.children = children^
-
-    def __init__(out self, *, copy: Self):
-        self.label = copy.label.copy()
-        self.children = copy.children.copy()
-
-    def __init__(out self, *, deinit move: Self):
-        self.label = move.label^
-        self.children = move.children^
-
-    def __deinit__(deinit self):
-        pass
 
 
 # ===-----------------------------------------------------------------------===#

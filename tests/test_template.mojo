@@ -912,10 +912,10 @@ def test_native_match_enum_union_and_optional_list() raises:
                 .empty { span.none { "empty" } }
             }
             @match opt_tags {
-                .Some(list) {
+                .some(list) {
                     ol { @for t in list { li { {t} } } }
                 }
-                .None {
+                .none {
                     p.no-tags { "none" }
                 }
             }

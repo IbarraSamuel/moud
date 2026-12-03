@@ -53,7 +53,7 @@ def _render_handwritten(user: BenchUser, mut out: String):
     out.write_string(StaticString('><h2 class="name">'))
     user.name.write_to(esc)
     out.write_string(StaticString("</h2>"))
-    if case .Some(ref b) = user.bio:
+    if case .some(ref b) = user.bio:
         out.write_string(StaticString('<p class="bio">'))
         b.write_to(esc)
         out.write_string(StaticString("</p>"))
@@ -93,7 +93,7 @@ def _render_stream(user: BenchUser, mut out: String):
         )
     ) as card:
         card.el[.h2](cls["name"](), user.name)
-        if case .Some(ref b) = user.bio:
+        if case .some(ref b) = user.bio:
             card.el[.p](cls["bio"](), b)
         with card.open[.ul](cls["tags"]()) as ul:
             for i in range(len(user.tags)):
