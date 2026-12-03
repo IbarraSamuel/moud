@@ -42,25 +42,25 @@ from .ir import (
 # Compile-time type & scope reflection queries (total, non-raising, safe)
 # ===-----------------------------------------------------------------------===#
 
-comptime _Q_IS_NAV_STRUCT = 0
-comptime _Q_FIND_FIELD = 1
-comptime _Q_IS_BOOLABLE = 2
-comptime _Q_IS_OPTIONAL = 3
-comptime _Q_IS_ITERABLE = 4
-comptime _Q_IS_SLOT_RENDERABLE = 5
-comptime _Q_IS_ENUM_LIKE = 6
-comptime _Q_FIND_ENUM_CASE = 7
-comptime _Q_ENUM_CASE_ARITY = 8
-comptime _Q_ENUM_CASE_NAME = 9
+comptime _q_is_nav_struct = 0
+comptime _q_find_field = 1
+comptime _q_is_boolable = 2
+comptime _q_is_optional = 3
+comptime _q_is_iterable = 4
+comptime _q_is_slot_renderable = 5
+comptime _q_is_enum_like = 6
+comptime _q_find_enum_case = 7
+comptime _q_enum_case_arity = 8
+comptime _q_enum_case_name = 9
 
-comptime _SLOT_ERR_NONE = 0
-comptime _SLOT_ERR_RENDER_IN_ATTR = 1
-comptime _SLOT_ERR_COLLECTION = 2
-comptime _SLOT_ERR_UNRENDERABLE = 3
+comptime _slot_err_none = 0
+comptime _slot_err_render_in_attr = 1
+comptime _slot_err_collection = 2
+comptime _slot_err_unrenderable = 3
 
 
 @fieldwise_init
-struct _TypeQueryResult(ImplicitlyCopyable, TrivialRegisterPassable):
+struct _TypeQueryResult(TrivialRegisterPassable):
     var flag: Bool
     var flag2: Bool
     var int_val: Int
@@ -72,7 +72,7 @@ struct _TypeQueryResult(ImplicitlyCopyable, TrivialRegisterPassable):
 
 
 @fieldwise_init
-struct _ScopeStep(ImplicitlyCopyable, TrivialRegisterPassable):
+struct _ScopeStep(TrivialRegisterPassable):
     """Describes one active `@for` or `@match` binding frame during parsing."""
 
     var kind: UInt8  # 0 = unused, 1 = @for element, 2 = @match payload
@@ -258,7 +258,7 @@ def _type_is_for_iterable[T: AnyType]() -> Bool:
 def _eval_on_type[
     T: AnyType
 ](q: Int, name: StaticString, arg_int: Int) -> _TypeQueryResult:
-    if q == _Q_IS_NAV_STRUCT:
+    if q == _q_is_nav_struct:
         comptime if _is_navigable_struct[T]():
             return _TypeQueryResult(True, False, 0, reflect[T].name())
         else:
@@ -269,7 +269,7 @@ def _eval_on_type[
                     False, False, 0, StaticString("<non-struct>")
                 )
 
-    if q == _Q_FIND_FIELD:
+    if q == _q_find_field:
         comptime if _is_navigable_struct[T]():
             comptime names = reflect[T].field_names()
             comptime for i in range(names.length):
@@ -284,12 +284,12 @@ def _eval_on_type[
                     False, False, -1, StaticString("<non-struct>")
                 )
 
-    if q == _Q_IS_BOOLABLE:
+    if q == _q_is_boolable:
         return _TypeQueryResult(
             conforms_to(T, Boolable), False, 0, StaticString("")
         )
 
-    if q == _Q_IS_OPTIONAL:
+    if q == _q_is_optional:
         comptime if _is_optional_type[T]():
             comptime SomeTuple = TypeList[
                 Trait=AnyType, downcast[T, EnumLike]._enum_case_types
@@ -311,46 +311,46 @@ def _eval_on_type[
         else:
             return _TypeQueryResult(False, False, 0, StaticString(""))
 
-    if q == _Q_IS_ITERABLE:
+    if q == _q_is_iterable:
         return _TypeQueryResult(
             _type_is_for_iterable[T](), False, 0, StaticString("")
         )
 
-    if q == _Q_IS_SLOT_RENDERABLE:
+    if q == _q_is_slot_renderable:
         # arg_int encodes SlotMode discriminant:
         # 0=html_text, 1=html_attr, 2=raw_html, 3=raw_script, 4=raw_style
         if arg_int == 1:  # html_attr
             comptime if conforms_to(T, Render):
                 return _TypeQueryResult(
-                    False, False, _SLOT_ERR_RENDER_IN_ATTR, StaticString("")
+                    False, False, _slot_err_render_in_attr, StaticString("")
                 )
             elif _is_disallowed_collection[T]():
                 return _TypeQueryResult(
-                    False, False, _SLOT_ERR_COLLECTION, StaticString("")
+                    False, False, _slot_err_collection, StaticString("")
                 )
             elif _type_is_attr_renderable[T]():
                 return _TypeQueryResult(
-                    True, False, _SLOT_ERR_NONE, StaticString("")
+                    True, False, _slot_err_none, StaticString("")
                 )
             else:
                 return _TypeQueryResult(
-                    False, False, _SLOT_ERR_UNRENDERABLE, StaticString("")
+                    False, False, _slot_err_unrenderable, StaticString("")
                 )
         else:
             comptime if _is_disallowed_collection[T]():
                 return _TypeQueryResult(
-                    False, False, _SLOT_ERR_COLLECTION, StaticString("")
+                    False, False, _slot_err_collection, StaticString("")
                 )
             elif _type_is_text_renderable[T]():
                 return _TypeQueryResult(
-                    True, False, _SLOT_ERR_NONE, StaticString("")
+                    True, False, _slot_err_none, StaticString("")
                 )
             else:
                 return _TypeQueryResult(
-                    False, False, _SLOT_ERR_UNRENDERABLE, StaticString("")
+                    False, False, _slot_err_unrenderable, StaticString("")
                 )
 
-    if q == _Q_IS_ENUM_LIKE:
+    if q == _q_is_enum_like:
         comptime if conforms_to(T, EnumLike):
             comptime E = downcast[T, EnumLike]
             comptime names = ParameterList[E._enum_case_names]()
@@ -360,7 +360,7 @@ def _eval_on_type[
         else:
             return _TypeQueryResult(False, False, 0, StaticString(""))
 
-    if q == _Q_FIND_ENUM_CASE:
+    if q == _q_find_enum_case:
         comptime if conforms_to(T, EnumLike):
             comptime E = downcast[T, EnumLike]
             comptime names = ParameterList[E._enum_case_names]()
@@ -371,7 +371,7 @@ def _eval_on_type[
         else:
             return _TypeQueryResult(False, False, -1, StaticString(""))
 
-    if q == _Q_ENUM_CASE_ARITY:
+    if q == _q_enum_case_arity:
         comptime if conforms_to(T, EnumLike):
             comptime CaseTypes = TypeList[
                 Trait=AnyType, downcast[T, EnumLike]._enum_case_types
@@ -395,7 +395,7 @@ def _eval_on_type[
         else:
             return _TypeQueryResult(False, False, -1, StaticString(""))
 
-    if q == _Q_ENUM_CASE_NAME:
+    if q == _q_enum_case_name:
         comptime if conforms_to(T, EnumLike):
             comptime names = ParameterList[
                 downcast[T, EnumLike]._enum_case_names
@@ -763,11 +763,11 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
 
     @inline(.always)
     def _peek(self) -> Byte:
-        return self.src.as_bytes().unsafe_ptr()[unsafe_offset=self.pos]
+        return self.src.as_bytes()[self.pos]
 
     @inline(.always)
     def _peek_at(self, offset: Int) -> Byte:
-        return self.src.as_bytes().unsafe_ptr()[unsafe_offset=self.pos + offset]
+        return self.src.as_bytes()[self.pos + offset]
 
     @inline(.always)
     def _advance(mut self) -> Byte:
@@ -782,21 +782,16 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
 
     @inline(.always)
     def _slice(self, start: Int, end: Int) -> StaticString:
-        return StaticString(
-            unsafe_from_utf8=Span(
-                unsafe_ptr=self.src.as_bytes()
-                .unsafe_ptr()
-                .unsafe_offset(start),
-                length=end - start,
-            )
-        )
+        # SAFETY: `self.src` is valid UTF-8 and callers slice only at ASCII or
+        # validated UTF-8 codepoint boundaries (`_slice_utf8_char`).
+        return StaticString(unsafe_from_utf8=self.src.as_bytes()[start:end])
 
     def _slice_utf8_char(self, pos: Int) -> StaticString:
         """Return a valid single UTF-8 codepoint slice starting at `pos`."""
         var n = self._len()
         if pos >= n:
             return StaticString("")
-        var b = self.src.as_bytes().unsafe_ptr()[unsafe_offset=pos]
+        var b = self.src.as_bytes()[pos]
         var clen = 1
         if (b & Byte(0xF8)) == Byte(0xF0):
             clen = 4
@@ -811,13 +806,13 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
     def _extract_source_line(self, target_line: Int) -> String:
         """Extract 1-based line `target_line` from `self.src` for error caret display.
         """
-        var ptr = self.src.as_bytes().unsafe_ptr()
-        var n = self._len()
+        var bytes = self.src.as_bytes()
+        var n = len(bytes)
         var cur_line = 1
         var line_start = 0
         var i = 0
         while i < n and cur_line < target_line:
-            if ptr[unsafe_offset=i] == Byte(ord("\n")):
+            if bytes[i] == Byte(ord("\n")):
                 cur_line += 1
                 line_start = i + 1
             i += 1
@@ -826,8 +821,8 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
         var line_end = line_start
         while (
             line_end < n
-            and ptr[unsafe_offset=line_end] != Byte(ord("\n"))
-            and ptr[unsafe_offset=line_end] != Byte(ord("\r"))
+            and bytes[line_end] != Byte(ord("\n"))
+            and bytes[line_end] != Byte(ord("\r"))
         ):
             line_end += 1
         return String(self._slice(line_start, line_end))
@@ -1042,10 +1037,9 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
         var n = len(bs)
         if n == 0:
             return None
-        var ptr = bs.unsafe_ptr()
         var val = 0
         for i in range(n):
-            var b = ptr[unsafe_offset=i]
+            var b = bs[i]
             if not _is_digit(b):
                 return None
             val = val * 10 + Int(b - Byte(ord("0")))
@@ -1091,7 +1085,7 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
             return None
 
         var num_opt = self._parse_uint_digits(tok)
-        guard case .Some(idx) = num_opt else:
+        guard case .some(idx) = num_opt else:
             self._fail(
                 .named_slot_in_positional_template,
                 start_line,
@@ -1145,7 +1139,7 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
             s -= 1
 
         var root_q = _query_path[Self.T](
-            self.scope_steps, FieldPath.root(), _Q_FIND_FIELD, first
+            self.scope_steps, FieldPath.root(), _q_find_field, first
         )
         if not root_q.flag:
             self._fail(
@@ -1181,7 +1175,7 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
             return None
 
         var path_opt = self._resolve_root_or_scope(first, f_line, f_col)
-        guard case .Some(var path) = path_opt else:
+        guard case .some(var path) = path_opt else:
             return None
 
         var display = String(first)
@@ -1226,7 +1220,7 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
                 return None
 
             var nav_q = _query_path[Self.T](
-                self.scope_steps, path, _Q_IS_NAV_STRUCT
+                self.scope_steps, path, _q_is_nav_struct
             )
             if not nav_q.flag:
                 self._fail(
@@ -1245,7 +1239,7 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
                 return None
 
             var fld_q = _query_path[Self.T](
-                self.scope_steps, path, _Q_FIND_FIELD, sub
+                self.scope_steps, path, _q_find_field, sub
             )
             if not fld_q.flag:
                 self._fail(
@@ -1278,14 +1272,14 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
         var rq = _query_path[Self.T](
             self.scope_steps,
             path,
-            _Q_IS_SLOT_RENDERABLE,
+            _q_is_slot_renderable,
             StaticString(""),
             _slot_mode_code(mode),
         )
         if rq.flag:
             return True
 
-        if rq.int_val == _SLOT_ERR_RENDER_IN_ATTR:
+        if rq.int_val == _slot_err_render_in_attr:
             self._fail(
                 .unrenderable_attr_field,
                 line,
@@ -1300,7 +1294,7 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
                     ),
                 ),
             )
-        elif rq.int_val == _SLOT_ERR_COLLECTION:
+        elif rq.int_val == _slot_err_collection:
             self._fail(
                 .unrenderable_field,
                 line,
@@ -1352,7 +1346,7 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
 
         comptime if Self.is_positional:
             var idx_opt = self._parse_positional_slot_idx(start_line, start_col)
-            guard case .Some(idx) = idx_opt else:
+            guard case .some(idx) = idx_opt else:
                 return
             self._emit_op(TemplateOp.arg_slot(UInt16(idx), mode))
             return
@@ -1374,10 +1368,8 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
         var f_line = self.line
         var f_col = self.col
         var res_opt = self._parse_field_path()
-        guard case .Some(var res) = res_opt else:
+        guard case .some((path, var display)) = res_opt^ else:
             return
-        var path = res[0]
-        var display = res[1].copy()
 
         self._skip_ws_and_comments()
         if self._eof() or self._peek() != Byte(ord("}")):
@@ -1415,7 +1407,7 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
         _ = self._advance()  # '{'
         self._skip_ws_and_comments()
         var res_opt = self._parse_field_path()
-        guard case .Some(var res) = res_opt else:
+        guard case .some(var res) = res_opt else:
             return None
         self._skip_ws_and_comments()
         if self._eof() or self._peek() != Byte(ord("}")):
@@ -1453,7 +1445,7 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
         comptime if Self.is_positional:
             _ = self._advance()  # '{'
             var idx_opt = self._parse_positional_slot_idx(start_line, start_col)
-            guard case .Some(idx) = idx_opt else:
+            guard case .some(idx) = idx_opt else:
                 return
             if can_be_bool and not can_be_val:
                 var off, ln = self._emit_rodata_only(String(" ", attr_name))
@@ -1466,16 +1458,14 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
             return
 
         var res_opt = self._parse_braced_path(attr_name)
-        guard case .Some(var res) = res_opt else:
+        guard case .some((path, var display)) = res_opt^ else:
             return
-        var path = res[0]
-        var display = res[1].copy()
 
         var is_opt_q = _query_path[Self.T](
-            self.scope_steps, path, _Q_IS_OPTIONAL
+            self.scope_steps, path, _q_is_optional
         )
         var is_bool_q = _query_path[Self.T](
-            self.scope_steps, path, _Q_IS_BOOLABLE
+            self.scope_steps, path, _q_is_boolable
         )
 
         # Dual attrs (e.g., `download`, `hidden`, `popover`, `crossorigin`, or non-strict):
@@ -1620,7 +1610,7 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
                 break
             elif _is_quote(ch):
                 var lit_opt = self._read_string_lit()
-                guard case .Some(lit) = lit_opt else:
+                guard case .some(lit) = lit_opt else:
                     self.cur_ops = saved_ops^
                     self.can_coalesce = saved_coalesce
                     return None
@@ -1678,54 +1668,45 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
         """Replay attribute ops into `self.cur_ops`, relocating byte slices from `src_bytes`
         into `self.bytes` so static opening tags + attributes coalesce into one `.rodata` slice.
         """
-        var src_ptr = src_bytes.as_bytes().unsafe_ptr()
+        var src_span = src_bytes.as_bytes()
         for i in range(len(ops)):
             var op = ops[i]
             match op:
                 case .static_slice(off, ln):
                     if ln > 0:
+                        # SAFETY: `src_bytes` only stores valid UTF-8 emitted by
+                        # this compiler at recorded `(off, ln)` boundaries.
                         var span = StringSpan(
-                            unsafe_from_utf8=Span(
-                                unsafe_ptr=src_ptr.unsafe_offset(Int(off)),
-                                length=Int(ln),
-                            )
+                            unsafe_from_utf8=src_span[Int(off) : Int(off + ln)]
                         )
                         self._emit_static_bytes(span)
                 case .bool_attr(off, ln, path):
+                    # SAFETY: `(off, ln)` was recorded by `_emit_rodata_only` on UTF-8.
                     var span = StringSpan(
-                        unsafe_from_utf8=Span(
-                            unsafe_ptr=src_ptr.unsafe_offset(Int(off)),
-                            length=Int(ln),
-                        )
+                        unsafe_from_utf8=src_span[Int(off) : Int(off + ln)]
                     )
                     var new_off, new_ln = self._emit_rodata_only(span)
                     self._emit_op(TemplateOp.bool_attr(new_off, new_ln, path))
                 case .opt_attr(off, ln, path):
+                    # SAFETY: `(off, ln)` was recorded by `_emit_rodata_only` on UTF-8.
                     var span = StringSpan(
-                        unsafe_from_utf8=Span(
-                            unsafe_ptr=src_ptr.unsafe_offset(Int(off)),
-                            length=Int(ln),
-                        )
+                        unsafe_from_utf8=src_span[Int(off) : Int(off + ln)]
                     )
                     var new_off, new_ln = self._emit_rodata_only(span)
                     self._emit_op(TemplateOp.opt_attr(new_off, new_ln, path))
                 case .pos_bool_attr(off, ln, idx):
+                    # SAFETY: `(off, ln)` was recorded by `_emit_rodata_only` on UTF-8.
                     var span = StringSpan(
-                        unsafe_from_utf8=Span(
-                            unsafe_ptr=src_ptr.unsafe_offset(Int(off)),
-                            length=Int(ln),
-                        )
+                        unsafe_from_utf8=src_span[Int(off) : Int(off + ln)]
                     )
                     var new_off, new_ln = self._emit_rodata_only(span)
                     self._emit_op(
                         TemplateOp.pos_bool_attr(new_off, new_ln, idx)
                     )
                 case .pos_opt_attr(off, ln, idx):
+                    # SAFETY: `(off, ln)` was recorded by `_emit_rodata_only` on UTF-8.
                     var span = StringSpan(
-                        unsafe_from_utf8=Span(
-                            unsafe_ptr=src_ptr.unsafe_offset(Int(off)),
-                            length=Int(ln),
-                        )
+                        unsafe_from_utf8=src_span[Int(off) : Int(off + ln)]
                     )
                     var new_off, new_ln = self._emit_rodata_only(span)
                     self._emit_op(TemplateOp.pos_opt_attr(new_off, new_ln, idx))
@@ -1737,36 +1718,30 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
     ) -> List[TemplateOp]:
         """Relocate `.rodata` slices inside `ops` from `src_bytes` into `self.bytes`.
         """
-        var src_ptr = src_bytes.as_bytes().unsafe_ptr()
+        var src_span = src_bytes.as_bytes()
         var out = List[TemplateOp]()
         for i in range(len(ops)):
             var op = ops[i]
             match op:
                 case .static_slice(off, ln):
                     if ln > 0:
+                        # SAFETY: `(off, ln)` was recorded by `_emit_rodata_only` on UTF-8.
                         var span = StringSpan(
-                            unsafe_from_utf8=Span(
-                                unsafe_ptr=src_ptr.unsafe_offset(Int(off)),
-                                length=Int(ln),
-                            )
+                            unsafe_from_utf8=src_span[Int(off) : Int(off + ln)]
                         )
                         var new_off, new_ln = self._emit_rodata_only(span)
                         out.append(TemplateOp.static_slice(new_off, new_ln))
                 case .cond_class(off, ln, path):
+                    # SAFETY: `(off, ln)` was recorded by `_emit_rodata_only` on UTF-8.
                     var span = StringSpan(
-                        unsafe_from_utf8=Span(
-                            unsafe_ptr=src_ptr.unsafe_offset(Int(off)),
-                            length=Int(ln),
-                        )
+                        unsafe_from_utf8=src_span[Int(off) : Int(off + ln)]
                     )
                     var new_off, new_ln = self._emit_rodata_only(span)
                     out.append(TemplateOp.cond_class(new_off, new_ln, path))
                 case .pos_cond_class(off, ln, idx):
+                    # SAFETY: `(off, ln)` was recorded by `_emit_rodata_only` on UTF-8.
                     var span = StringSpan(
-                        unsafe_from_utf8=Span(
-                            unsafe_ptr=src_ptr.unsafe_offset(Int(off)),
-                            length=Int(ln),
-                        )
+                        unsafe_from_utf8=src_span[Int(off) : Int(off + ln)]
                     )
                     var new_off, new_ln = self._emit_rodata_only(span)
                     out.append(TemplateOp.pos_cond_class(new_off, new_ln, idx))
@@ -1851,7 +1826,7 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
                 var cls_text: String
                 if not self._eof() and _is_quote(self._peek()):
                     var q_opt = self._read_string_lit()
-                    guard case .Some(q_lit) = q_opt else:
+                    guard case .some(q_lit) = q_opt else:
                         return
                     if q_lit.byte_length() == 0:
                         self._fail(
@@ -1901,7 +1876,7 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
                         var sc = self.col
                         _ = self._advance()  # '{'
                         var idx_opt = self._parse_positional_slot_idx(sl, sc)
-                        guard case .Some(idx) = idx_opt else:
+                        guard case .some(idx) = idx_opt else:
                             return
                         var off, ln = self._emit_rodata_only(escaped_cls)
                         dyn_class_ops.append(
@@ -1911,12 +1886,10 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
                         var res_opt = self._parse_braced_path(
                             StaticString("class")
                         )
-                        guard case .Some(var res) = res_opt else:
+                        guard case .some((path, var display)) = res_opt^ else:
                             return
-                        var path = res[0]
-                        var display = res[1].copy()
                         var bq = _query_path[Self.T](
-                            self.scope_steps, path, _Q_IS_BOOLABLE
+                            self.scope_steps, path, _q_is_boolable
                         )
                         if not bq.flag:
                             self._fail(
@@ -2098,7 +2071,7 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
                 var val_ch = self._peek()
                 if _is_quote(val_ch):
                     var lit_opt = self._read_string_lit()
-                    guard case .Some(lit) = lit_opt else:
+                    guard case .some(lit) = lit_opt else:
                         self.cur_ops = saved_ops^
                         self.bytes = saved_bytes^
                         self.can_coalesce = saved_coalesce
@@ -2148,7 +2121,7 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
                             var idx_opt = self._parse_positional_slot_idx(
                                 sl, sc
                             )
-                            guard case .Some(idx) = idx_opt else:
+                            guard case .some(idx) = idx_opt else:
                                 self.cur_ops = saved_ops^
                                 self.bytes = saved_bytes^
                                 self.can_coalesce = saved_coalesce
@@ -2159,7 +2132,7 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
                         else:
                             self._skip_ws_and_comments()
                             var res_opt = self._parse_field_path()
-                            guard case .Some(var res) = res_opt else:
+                            guard case .some(var res) = res_opt else:
                                 self.cur_ops = saved_ops^
                                 self.bytes = saved_bytes^
                                 self.can_coalesce = saved_coalesce
@@ -2215,7 +2188,7 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
                         )
                         return
                     var pieces_opt = self._parse_compound_attr_pieces(attr_name)
-                    guard case .Some(pieces) = pieces_opt else:
+                    guard case .some(pieces) = pieces_opt else:
                         self.cur_ops = saved_ops^
                         self.bytes = saved_bytes^
                         self.can_coalesce = saved_coalesce
@@ -2291,7 +2264,7 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
                     comptime if Self.is_positional:
                         _ = self._advance()  # '{'
                         var idx_opt = self._parse_positional_slot_idx(sl, sc)
-                        guard case .Some(idx) = idx_opt else:
+                        guard case .some(idx) = idx_opt else:
                             self.cur_ops = saved_ops^
                             self.bytes = saved_bytes^
                             self.can_coalesce = saved_coalesce
@@ -2303,13 +2276,13 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
                         var res_opt = self._parse_braced_path(
                             StaticString("class")
                         )
-                        guard case .Some(var res) = res_opt else:
+                        guard case .some(var res) = res_opt else:
                             self.cur_ops = saved_ops^
                             self.bytes = saved_bytes^
                             self.can_coalesce = saved_coalesce
                             return
                         var oq = _query_path[Self.T](
-                            self.scope_steps, res[0], _Q_IS_OPTIONAL
+                            self.scope_steps, res[0], _q_is_optional
                         )
                         if not oq.flag:
                             self.cur_ops = saved_ops^
@@ -2383,7 +2356,7 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
 
         # Emit opening tag `<tag`, `#id`, unified `class`, then other attrs, then `>`
         self._emit_static_bytes(String("<", tag_name))
-        if case .Some(id_s) = id_val:
+        if case .some(id_s) = id_val:
             self._emit_static_bytes(
                 String(' id="', comptime_escape_html(id_s), '"')
             )
@@ -2520,12 +2493,10 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
             self.col = save_c
 
         var res_opt = self._parse_field_path()
-        guard case .Some(var res) = res_opt else:
+        guard case .some((path, var display)) = res_opt^ else:
             return None
-        var path = res[0]
-        var display = res[1].copy()
 
-        var bq = _query_path[Self.T](self.scope_steps, path, _Q_IS_BOOLABLE)
+        var bq = _query_path[Self.T](self.scope_steps, path, _q_is_boolable)
         if not bq.flag:
             self._fail(
                 .non_boolable_if_field,
@@ -2599,7 +2570,7 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
                 var nested_opt = self._parse_if_chain(
                     d_line, d_col, StaticString("@elif")
                 )
-                guard case .Some(nested_op) = nested_opt else:
+                guard case .some(nested_op) = nested_opt else:
                     return None
                 var tmp = List[TemplateOp]()
                 tmp.append(nested_op)
@@ -2673,12 +2644,10 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
         var p_line = self.line
         var p_col = self.col
         var res_opt = self._parse_field_path()
-        guard case .Some(var res) = res_opt else:
+        guard case .some((path, var display)) = res_opt^ else:
             return
-        var path = res[0]
-        var display = res[1].copy()
 
-        var eq = _query_path[Self.T](self.scope_steps, path, _Q_IS_ENUM_LIKE)
+        var eq = _query_path[Self.T](self.scope_steps, path, _q_is_enum_like)
         if not eq.flag:
             self._fail(
                 .non_enum_match_field,
@@ -2808,7 +2777,7 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
                     return
 
                 var cq = _query_path[Self.T](
-                    self.scope_steps, path, _Q_FIND_ENUM_CASE, case_name
+                    self.scope_steps, path, _q_find_enum_case, case_name
                 )
                 if not cq.flag:
                     self.depth -= 1
@@ -2844,7 +2813,7 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
                 var arity_q = _query_path[Self.T](
                     self.scope_steps,
                     path,
-                    _Q_ENUM_CASE_ARITY,
+                    _q_enum_case_arity,
                     StaticString(""),
                     c_idx,
                 )
@@ -3034,7 +3003,7 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
                     var cname_q = _query_path[Self.T](
                         self.scope_steps,
                         path,
-                        _Q_ENUM_CASE_NAME,
+                        _q_enum_case_name,
                         StaticString(""),
                         ci,
                     )
@@ -3090,7 +3059,7 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
                 return
             if _is_quote(self._peek()):
                 var lit_opt = self._read_string_lit()
-                guard case .Some(lit) = lit_opt else:
+                guard case .some(lit) = lit_opt else:
                     return
                 if self.raw_text_mode == 1:
                     self._emit_static_bytes(
@@ -3135,7 +3104,7 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
             var if_opt = self._parse_if_chain(
                 start_line, start_col, StaticString("@if")
             )
-            guard case .Some(if_op) = if_opt else:
+            guard case .some(if_op) = if_opt else:
                 return
             self._emit_op(if_op)
             return
@@ -3216,13 +3185,11 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
             var list_line = self.line
             var list_col = self.col
             var res_opt = self._parse_field_path()
-            guard case .Some(var res) = res_opt else:
+            guard case .some((list_path, var list_display)) = res_opt^ else:
                 return
-            var list_path = res[0]
-            var list_display = res[1].copy()
 
             var iq = _query_path[Self.T](
-                self.scope_steps, list_path, _Q_IS_ITERABLE
+                self.scope_steps, list_path, _q_is_iterable
             )
             if not iq.flag:
                 self._fail(
@@ -3402,7 +3369,7 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
                     var combined = String()
                     while not self._eof() and _is_quote(self._peek()):
                         var lit_opt = self._read_string_lit()
-                        guard case .Some(lit) = lit_opt else:
+                        guard case .some(lit) = lit_opt else:
                             return
                         combined += lit
                         var sp = self.pos
@@ -3424,7 +3391,7 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
                         )
                 else:
                     var lit_opt = self._read_string_lit()
-                    guard case .Some(lit) = lit_opt else:
+                    guard case .some(lit) = lit_opt else:
                         return
                     self._emit_static_bytes(comptime_escape_html(lit))
             elif b == Byte(ord("{")):
@@ -3471,7 +3438,7 @@ def compile_measure[
     """
     var compiler = _DslCompiler[T, is_positional, strict_attrs](dsl)
     compiler.run()
-    if case .Some(err) = compiler.error:
+    if case .some(err) = compiler.error:
         return CompileOutcome.err(err.copy())
     return CompileOutcome.ok(
         CompiledHeader(
@@ -3496,14 +3463,13 @@ def compile_emit[
     """
     var compiler = _DslCompiler[T, is_positional, strict_attrs](dsl)
     compiler.run()
-    var b_out = StaticTuple[Byte, buf_len](fill=0)
+    var b_out = Array[Byte, buf_len](fill=0)
     var b_span = compiler.bytes.as_bytes()
-    var b_ptr = b_span.unsafe_ptr()
     for i in range(len(b_span)):
-        b_out[i] = b_ptr[unsafe_offset=i]
+        b_out[i] = b_span[i]
     var o_out = StaticTuple[TemplateOp, arr_len](
         fill=TemplateOp.static_slice(0, 0)
     )
     for i in range(len(compiler.final_ops)):
         o_out[i] = compiler.final_ops[i]
-    return CompiledPlan[buf_len, arr_len](b_out, o_out)
+    return CompiledPlan[buf_len, arr_len](b_out^, o_out)

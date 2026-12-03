@@ -1,6 +1,6 @@
 """Layer 1: Zero-allocation rendering traits, escaping writers, and composition nodes."""
 
-from ._ref_visit import _DictVisit, _DictVisitor, _ItemVisitor, _RefVisit
+from ._ref_visit import _DictVisit, _DictVisitor, _RefVisit
 from .escape import (
     EscapingWriter,
     RawTextWriter,

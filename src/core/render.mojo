@@ -44,7 +44,7 @@ from ..struct_html.annotations import (
 from ..vocab.attrs import BoolAttr, EncType, LinkTarget, ValueAttr
 from ..vocab.names import enum_wire_name_by_idx, is_valid_html_comment
 from ..vocab.tags import ContainerTag, Doctype, VoidTag
-from ._ref_visit import _DictVisit, _DictVisitor, _ItemVisitor, _RefVisit
+from ._ref_visit import _DictVisit, _DictVisitor, _RefVisit
 from .escape import (
     EscapingWriter,
     RawTextWriter,
@@ -66,8 +66,7 @@ trait Render:
     emit `.rodata`-folded HTML at compile time.
 
     Note: Self-recursive structs (e.g. `TreeNode` holding `List[TreeNode]`) work
-    with the default reflection `render_to` once explicit lifecycle methods are
-    provided.
+    with the default reflection `render_to` and `@fieldwise_init` directly.
     """
 
     comptime static_size_hint: Int = _reflect_struct_size_hint[Self]()
@@ -83,16 +82,16 @@ trait Render:
 # ===-----------------------------------------------------------------------===#
 
 
-struct PreEscaped[origin: ImmOrigin](
-    ImplicitlyCopyable, Render, TrivialRegisterPassable, Writable
-):
+struct PreEscaped[origin: ImmOrigin](Render, TrivialRegisterPassable, Writable):
     """Non-owning view of pre-escaped raw HTML (equivalent to Maud's `PreEscaped<&str>`).
     """
 
     var raw: StringSpan[Self.origin]
 
     @inline(.always)
-    def __init__(out self, raw: StringSpan[Self.origin]):
+    def __init__(
+        out self, raw: StringSpan[Self.origin]
+    ) __accesses(none Self.origin):
         self.raw = raw
 
     @inline(.always)
@@ -115,7 +114,7 @@ def raw_static(html: StaticString) -> PreEscaped[ImmStaticOrigin]:
     return PreEscaped(html)
 
 
-struct Markup(Boolable, Copyable, Equatable, Movable, Render, Sized, Writable):
+struct Markup(Boolable, Copyable, Equatable, Render, Sized, Writable):
     """Owned pre-escaped HTML string (equivalent to Maud's `Markup = PreEscaped<String>`).
     """
 
@@ -205,6 +204,7 @@ def _write_optional_html[T: EnumLike](value: T, mut writer: Some[Writer]):
     ), "Optional Some payload must be a single-element Tuple"
 
     if value._get_enum_discriminant() == 1:
+        # SAFETY: Discriminant `1` selects `Optional.some`'s payload tuple.
         ref payload = value._unsafe_get_enum_payload[1]()
         write_html_value(payload[0], writer)
 
@@ -246,7 +246,7 @@ def write_html_value[T: AnyType](value: T, mut writer: Some[Writer]):
             t" or `@for item in ...`."
         )
     elif conforms_to(T, Writable):
-        var esc = EscapingWriter(Pointer(to=writer))
+        var esc = EscapingWriter(writer)
         value.write_to(esc)
     else:
         comptime assert False, String(
@@ -271,6 +271,7 @@ def _write_raw_text_inner[
             SomeTuple == Tuple[*InnerTypes] and InnerTypes.length == 1
         )
         if value._get_enum_discriminant() == 1:
+            # SAFETY: Discriminant `1` selects `Optional.some`'s payload tuple.
             ref payload = value._unsafe_get_enum_payload[1]()
             _write_raw_text_inner(payload[0], raw_w)
     elif _is_disallowed_collection[T]():
@@ -365,7 +366,7 @@ def _has_dynamic_class_field[T: AnyType]() -> Bool:
 
 def _collect_static_id[T: AnyType]() -> Optional[StaticString]:
     comptime own = struct_id[T]()
-    comptime if case .Some(id_val) = own:
+    comptime if case .some(id_val) = own:
         return id_val
     else:
         comptime types = reflect[T].field_types()
@@ -373,7 +374,7 @@ def _collect_static_id[T: AnyType]() -> Optional[StaticString]:
         comptime for i in range(count):
             comptime if field_is_flattened[T, i]():
                 comptime sub = _collect_static_id[types[i]]()
-                comptime if case .Some(sid) = sub:
+                comptime if case .some(sid) = sub:
                     return sid
         return Optional[StaticString](None)
 
@@ -381,7 +382,7 @@ def _collect_static_id[T: AnyType]() -> Optional[StaticString]:
 def _struct_open_prefix[T: AnyType, include_static_cls: Bool]() -> String:
     comptime tag = struct_effective_tag[T]()
     var out = String("<", ContainerTag.wire_name[tag]())
-    comptime if case .Some(id_val) = _collect_static_id[T]():
+    comptime if case .some(id_val) = _collect_static_id[T]():
         out += ' id="'
         out += comptime_escape_html(id_val)
         out += '"'
@@ -415,7 +416,7 @@ def _tr_open_prefix[T: AnyType, include_static_cls: Bool]() -> String:
 
 def _field_open_tag[T: AnyType, idx: Int, tag: ContainerTag]() -> String:
     var out = String("<", ContainerTag.wire_name[tag]())
-    comptime if case .Some(id_val) = field_id[T, idx]():
+    comptime if case .some(id_val) = field_id[T, idx]():
         out += ' id="'
         out += comptime_escape_html(id_val)
         out += '"'
@@ -433,7 +434,7 @@ def _field_open_tag[T: AnyType, idx: Int, tag: ContainerTag]() -> String:
 
 def _field_void_prefix[T: AnyType, idx: Int, vtag: VoidTag]() -> String:
     var out = String("<", VoidTag.wire_name[vtag]())
-    comptime if case .Some(id_val) = field_id[T, idx]():
+    comptime if case .some(id_val) = field_id[T, idx]():
         out += ' id="'
         out += comptime_escape_html(id_val)
         out += '"'
@@ -464,7 +465,7 @@ def _field_layout_open_tag[
             out += "<dt>"
             out += field_display_label[T, idx]()
             out += "</dt><dd"
-            comptime if case .Some(id_val) = id_opt:
+            comptime if case .some(id_val) = id_opt:
                 out += ' id="'
                 out += comptime_escape_html(id_val)
                 out += '"'
@@ -477,7 +478,7 @@ def _field_layout_open_tag[
             out += ">"
         case .table_row:
             out += "<td"
-            comptime if case .Some(id_val) = id_opt:
+            comptime if case .some(id_val) = id_opt:
                 out += ' id="'
                 out += comptime_escape_html(id_val)
                 out += '"'
@@ -490,7 +491,7 @@ def _field_layout_open_tag[
             out += ">"
         case .list_items:
             out += "<li"
-            comptime if case .Some(id_val) = id_opt:
+            comptime if case .some(id_val) = id_opt:
                 out += ' id="'
                 out += comptime_escape_html(id_val)
                 out += '"'
@@ -503,7 +504,7 @@ def _field_layout_open_tag[
             out += ">"
         case .semantic:
             out += "<div"
-            comptime if case .Some(id_val) = id_opt:
+            comptime if case .some(id_val) = id_opt:
                 out += ' id="'
                 out += comptime_escape_html(id_val)
                 out += '"'
@@ -539,7 +540,7 @@ def _reflect_struct_size_hint[T: AnyType]() -> Int:
                 + 1
                 + ContainerTag.close_tag[tag]().byte_length()
             )
-            comptime if case .Some(id_val) = struct_id[T]():
+            comptime if case .some(id_val) = struct_id[T]():
                 total += 6 + id_val.byte_length()
             comptime cls_val = struct_classes[T]()
             comptime if cls_val.byte_length() > 0:
@@ -554,11 +555,11 @@ def _reflect_struct_size_hint[T: AnyType]() -> Int:
                     and not field_is_flattened[T, i]()
                     and not field_is_text[T, i]()
                 ):
-                    comptime if case .Some(vtag) = field_void[T, i]():
+                    comptime if case .some(vtag) = field_void[T, i]():
                         total += (
                             _field_void_prefix[T, i, vtag]().byte_length() + 1
                         )
-                    elif case .Some(ftag) = field_tag[T, i]():
+                    elif case .some(ftag) = field_tag[T, i]():
                         total += (
                             _field_open_tag[T, i, ftag]().byte_length()
                             + ContainerTag.close_tag[ftag]().byte_length()
@@ -613,6 +614,7 @@ def _is_value_empty[F: AnyType](value: F) -> Bool:
         )
         if value._get_enum_discriminant() == 0:
             return True
+        # SAFETY: Discriminant is non-zero (`1`), so `Optional.some` is active.
         ref payload = value._unsafe_get_enum_payload[1]()
         return _is_direct_value_empty(payload[0])
     else:
@@ -637,6 +639,7 @@ def _should_emit_default[F: AnyType](value: F) -> Bool:
             SomeTuple == Tuple[*InnerTypes] and InnerTypes.length == 1
         )
         comptime if _is_direct_emptiable[InnerTypes[0]]():
+            # SAFETY: Discriminant is non-zero (`1`), so `Optional.some` is active.
             ref payload = value._unsafe_get_enum_payload[1]()
             return _is_direct_value_empty(payload[0])
         else:
@@ -656,6 +659,7 @@ def _write_enum_like_attr[F: EnumLike](value: F, mut writer: Some[Writer]):
             comptime if types[i] == Tuple[]:
                 writer.write_string(enum_wire_name_by_idx[F, i]())
             else:
+                # SAFETY: `disc == i`, so case `i`'s payload is active.
                 ref payload = value._unsafe_get_enum_payload[i]()
                 comptime assert conforms_to(types[i], __TupleLike)
                 comptime Elts = TypeList[
@@ -704,6 +708,7 @@ def _write_attr_binding[
             SomeTuple == Tuple[*InnerTypes] and InnerTypes.length == 1
         )
         if value._get_enum_discriminant() == 1:
+            # SAFETY: Discriminant `1` selects `Optional.some`'s payload tuple.
             ref payload = value._unsafe_get_enum_payload[1]()
             writer.write_string(prefix)
             _write_attr_inner_escaped(payload[0], writer)
@@ -729,6 +734,7 @@ def _write_raw_field_value[F: AnyType](value: F, mut writer: Some[Writer]):
             SomeTuple == Tuple[*InnerTypes] and InnerTypes.length == 1
         )
         if value._get_enum_discriminant() == 1:
+            # SAFETY: Discriminant `1` selects `Optional.some`'s payload tuple.
             ref payload = value._unsafe_get_enum_payload[1]()
             _write_raw_field_value(payload[0], writer)
     elif conforms_to(F, Render):
@@ -751,28 +757,6 @@ def _type_emits_li[Item: AnyType]() -> Bool:
             return False
     else:
         return False
-
-
-struct _ReflectSeqVisitor[W: Writer, origin: MutOrigin, wrap_li: Bool](
-    _ItemVisitor
-):
-    """Zero-copy sequence visitor for Layer 4 reflection (`copies == 0` + `MoveOnly`).
-    """
-
-    var _writer: MutPointer[Self.W, Self.origin]
-
-    @inline(.always)
-    def __init__(out self, ref[Self.origin] writer: Self.W):
-        self._writer = Pointer(to=writer)
-
-    @inline(.always)
-    def visit[Item: AnyType](mut self, item: Item):
-        comptime emit_li = Self.wrap_li and not _type_emits_li[Item]()
-        comptime if emit_li:
-            self._writer[].write_string(StaticString("<li>"))
-        _render_any_reflect_value(item, self._writer[])
-        comptime if emit_li:
-            self._writer[].write_string(StaticString("</li>"))
 
 
 struct _ReflectDictVisitor[W: Writer, origin: MutOrigin](_DictVisitor):
@@ -810,6 +794,7 @@ def _render_enum_like_value[F: EnumLike](value: F, mut writer: Some[Writer]):
             comptime if types[i] == Tuple[]:
                 writer.write_string(enum_wire_name_by_idx[F, i]())
             else:
+                # SAFETY: `disc == i`, so case `i`'s payload is active.
                 ref payload = value._unsafe_get_enum_payload[i]()
                 comptime assert conforms_to(types[i], __TupleLike)
                 comptime Elts = TypeList[
@@ -847,6 +832,7 @@ def _render_any_reflect_value[
             SomeTuple == Tuple[*InnerTypes] and InnerTypes.length == 1
         )
         if value._get_enum_discriminant() == 1:
+            # SAFETY: Discriminant `1` selects `Optional.some`'s payload tuple.
             ref payload = value._unsafe_get_enum_payload[1]()
             _render_any_reflect_value[
                 inside_list_tag=inside_list_tag,
@@ -861,12 +847,23 @@ def _render_any_reflect_value[
         value._visit_entries(vis)
         comptime if wrap_dl:
             writer.write_string(StaticString("</dl>"))
-    elif conforms_to(F, _RefVisit):
+    elif conforms_to(F, _RefVisit) and conforms_to(F, Iterable):
+        comptime Elem = downcast[F, Iterable].IteratorType[
+            ImmStaticOrigin
+        ].Element
         comptime wrap_ul = not inside_list_tag and not bare_items
+        comptime emit_li = (not bare_items) and not _type_emits_li[Elem]()
         comptime if wrap_ul:
             writer.write_string(StaticString("<ul>"))
-        var vis = _ReflectSeqVisitor[wrap_li=not bare_items](writer)
-        value._visit_items(vis)
+
+        def _on_item(item: Elem) {mut writer}:
+            comptime if emit_li:
+                writer.write_string(StaticString("<li>"))
+            _render_any_reflect_value(item, writer)
+            comptime if emit_li:
+                writer.write_string(StaticString("</li>"))
+
+        value._visit_items[Elem](_on_item)
         comptime if wrap_ul:
             writer.write_string(StaticString("</ul>"))
     elif (
@@ -926,6 +923,7 @@ def _format_field_value_unwrapped[
             SomeTuple == Tuple[*InnerTypes] and InnerTypes.length == 1
         )
         if value._get_enum_discriminant() == 1:
+            # SAFETY: Discriminant `1` selects `Optional.some`'s payload tuple.
             ref payload = value._unsafe_get_enum_payload[1]()
             _format_field_value_unwrapped[ParentT, idx](payload[0], writer)
     else:
@@ -942,10 +940,10 @@ def _render_field_body_value[
     inside_dl_tag: Bool = False,
     bare_items: Bool = False,
 ](value: F, mut writer: Some[Writer]):
-    comptime if case .Some(def_html) = field_default_escaped[ParentT, idx]():
+    comptime if case .some(def_html) = field_default_escaped[ParentT, idx]():
         if _should_emit_default(value):
             comptime if field_is_raw[ParentT, idx]():
-                comptime if case .Some(def_raw) = field_default[ParentT, idx]():
+                comptime if case .some(def_raw) = field_default[ParentT, idx]():
                     writer.write_string(def_raw)
             else:
                 writer.write_string(def_html)
@@ -970,7 +968,7 @@ def _emit_void_field[
     comptime vprefix = get_static_string[_field_void_prefix[T, idx, vtag]()]()
     comptime fl_opt = field_flag[T, idx]()
 
-    comptime if case .Some(fl) = fl_opt:
+    comptime if case .some(fl) = fl_opt:
         comptime assert conforms_to(F, Boolable), String(
             t"Flag[...] on field '{reflect[T].field_names()[idx]}' requires"
             t" Boolable, got '{reflect[F].name()}'."
@@ -980,16 +978,16 @@ def _emit_void_field[
             writer.write_string(BoolAttr.static_html[fl]())
         writer.write_string(StaticString(">"))
     else:
-        comptime if case .Some(def_html) = field_default_escaped[T, idx]():
+        comptime if case .some(def_html) = field_default_escaped[T, idx]():
             if _should_emit_default(fld):
                 writer.write_string(vprefix)
-                comptime if case .Some(a) = field_attr[T, idx]():
+                comptime if case .some(a) = field_attr[T, idx]():
                     writer.write_string(ValueAttr.attr_prefix[a]())
-                elif case .Some(suf) = field_data_suffix[T, idx]():
+                elif case .some(suf) = field_data_suffix[T, idx]():
                     writer.write_string(
                         get_static_string[" data-", suf, '="']()
                     )
-                elif case .Some(suf) = field_hx_suffix[T, idx]():
+                elif case .some(suf) = field_hx_suffix[T, idx]():
                     writer.write_string(get_static_string[" hx-", suf, '="']())
                 writer.write_string(def_html)
                 writer.write_string(StaticString('">'))
@@ -1011,13 +1009,13 @@ def _emit_bound_value_attr[
     T: AnyType, idx: Int, F: AnyType
 ](fld: F, mut writer: Some[Writer]):
     """Emit a bound `Attr`, `DataAttr`, or `HxAttr` (respecting `Fmt[...]`)."""
-    comptime if case .Some(a) = field_attr[T, idx]():
+    comptime if case .some(a) = field_attr[T, idx]():
         _emit_prefixed_attr[T, idx](ValueAttr.attr_prefix[a](), fld, writer)
-    elif case .Some(suf) = field_data_suffix[T, idx]():
+    elif case .some(suf) = field_data_suffix[T, idx]():
         _emit_prefixed_attr[T, idx](
             get_static_string[" data-", suf, '="'](), fld, writer
         )
-    elif case .Some(suf) = field_hx_suffix[T, idx]():
+    elif case .some(suf) = field_hx_suffix[T, idx]():
         _emit_prefixed_attr[T, idx](
             get_static_string[" hx-", suf, '="'](), fld, writer
         )
@@ -1041,6 +1039,7 @@ def _emit_prefixed_attr[
                 SomeTuple == Tuple[*InnerTypes] and InnerTypes.length == 1
             )
             if fld._get_enum_discriminant() == 1:
+                # SAFETY: Discriminant `1` selects `Optional.some`'s payload.
                 ref payload = fld._unsafe_get_enum_payload[1]()
                 writer.write_string(prefix)
                 var esc = EscapingWriter(writer)
@@ -1067,7 +1066,7 @@ def _emit_one_parent_attr[
         if _is_value_empty(fld):
             return
 
-    comptime if case .Some(fl) = field_flag[T, idx]():
+    comptime if case .some(fl) = field_flag[T, idx]():
         comptime assert conforms_to(F, Boolable), String(
             t"Flag[...] on field '{reflect[T].field_names()[idx]}' requires"
             t" Boolable, got '{reflect[F].name()}'."
@@ -1106,6 +1105,7 @@ def _emit_dynamic_class_value[
         comptime assert (
             SomeTuple == Tuple[*InnerTypes] and InnerTypes.length == 1
         )
+        # SAFETY: Discriminant is non-zero (`1`), so `Optional.some` is active.
         ref inner = fld._unsafe_get_enum_payload[1]()[0]
         comptime if _is_direct_emptiable[InnerTypes[0]]():
             if _is_direct_value_empty(inner):
@@ -1205,7 +1205,7 @@ def _emit_tag_field[
     comptime close_s = ContainerTag.close_tag[ftag]()
     writer.write_string(open_s)
     comptime if ftag.is_raw_text():
-        comptime if case .Some(def_raw) = field_default[T, idx]():
+        comptime if case .some(def_raw) = field_default[T, idx]():
             if _should_emit_default(fld):
                 comptime escaped_def = get_static_string[
                     comptime_escape_raw_text[ftag](def_raw)
@@ -1274,14 +1274,14 @@ def _reflect_render_body_fields[
                         _render_field_body_value[T, i, bare_items=bare](
                             fld, writer
                         )
-                    elif case .Some(vtag) = v_opt:
+                    elif case .some(vtag) = v_opt:
                         comptime if layout == .table_row:
                             writer.write_string(StaticString("<td>"))
                             _emit_void_field[T, i, vtag](fld, writer)
                             writer.write_string(StaticString("</td>"))
                         else:
                             _emit_void_field[T, i, vtag](fld, writer)
-                    elif case .Some(ftag) = t_opt:
+                    elif case .some(ftag) = t_opt:
                         comptime if layout == .table_row:
                             writer.write_string(StaticString("<td>"))
                             _emit_tag_field[T, i, ftag](fld, writer)
@@ -1355,12 +1355,12 @@ def _reflect_render_table_cells[T: AnyType](row: T, mut writer: Some[Writer]):
                 comptime t_opt = field_tag[T, i]()
                 comptime bare = field_is_bare_items[T, i]()
 
-                comptime if case .Some(vtag) = v_opt:
+                comptime if case .some(vtag) = v_opt:
                     writer.write_string(StaticString("<td>"))
                     if not should_skip:
                         _emit_void_field[T, i, vtag](fld, writer)
                     writer.write_string(StaticString("</td>"))
-                elif case .Some(ftag) = t_opt:
+                elif case .some(ftag) = t_opt:
                     writer.write_string(StaticString("<td>"))
                     if not should_skip:
                         _emit_tag_field[T, i, ftag](fld, writer)
@@ -1505,9 +1505,7 @@ def fragment[
     return Fragment[*Ts](*nodes^)
 
 
-struct DoctypeNode[kind: Doctype = .html5](
-    ImplicitlyCopyable, Render, TrivialRegisterPassable
-):
+struct DoctypeNode[kind: Doctype = .html5](Render, TrivialRegisterPassable):
     """Compile-time `<!DOCTYPE html>` node baked directly into `.rodata`."""
 
     comptime static_size_hint = Doctype.wire_bytes[Self.kind]().byte_length()
@@ -1526,7 +1524,6 @@ def doctype[kind: Doctype = .html5]() -> DoctypeNode[kind]:
 
 
 struct Borrow[T: AnyType, origin: ImmOrigin](
-    ImplicitlyCopyable,
     Render,
     TrivialRegisterPassable,
     Writable where conforms_to(T, Writable),
@@ -1540,7 +1537,7 @@ struct Borrow[T: AnyType, origin: ImmOrigin](
 
     @inline(.always)
     def __init__(out self, ref[Self.origin] value: Self.T):
-        comptime assert is_html_value_renderable[Self.T](), String(
+        comptime assert is_html_value_renderable[Self.T](), (
             t"Cannot borrow '{reflect[Self.T].name()}' as HTML: must conform to"
             t" `Render`, `Optional[Renderable]`, or `Writable`."
         )
@@ -1565,7 +1562,7 @@ def borrow[
     return Borrow[T, origin](value)
 
 
-struct EmptyNode(ImplicitlyCopyable, Render, TrivialRegisterPassable):
+struct EmptyNode(Render, TrivialRegisterPassable):
     """Zero-size, zero-output HTML node (useful as a no-op branch in `Either`).
     """
 
@@ -1584,9 +1581,7 @@ def empty() -> EmptyNode:
     return EmptyNode()
 
 
-struct CommentNode[text: StaticString](
-    ImplicitlyCopyable, Render, TrivialRegisterPassable
-):
+struct CommentNode[text: StaticString](Render, TrivialRegisterPassable):
     """Compile-time validated HTML comment (`<!--text-->`) baked into `.rodata`.
     """
 

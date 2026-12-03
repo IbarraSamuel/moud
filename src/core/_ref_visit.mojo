@@ -3,25 +3,18 @@
 Shared by Layer 3 (`@for` in `src/template/engine.mojo`) and Layer 4
 (reflection rendering in `src/core/render.mojo`) so iterating `List`, `Span`,
 `Array`, and `Dict` performs zero element copies and supports move-only types
-(`List[MoveOnly]`, `Span[MoveOnly]`, `Array[MoveOnly, N]`).
+(`List[MoveOnly]`, `Span[MoveOnly]`, `Array[MoveOnly, N]`) via unified closures
+without visitor-struct `Pointer` boilerplate.
 """
 
 from std.memory import AddressSpace
 
 
-trait _ItemVisitor:
-    """Visitor invoked with an immutable reference to each collection item."""
-
-    def visit[Item: AnyType](mut self, item: Item):
-        """Process a single borrowed item without copying."""
-        ...
-
-
 trait _RefVisit:
     """Sequence container supporting zero-copy borrowed item visitation."""
 
-    def _visit_items[V: _ItemVisitor](self, mut visitor: V):
-        """Visit every element in order via `visitor.visit(item)`."""
+    def _visit_items[Elem: AnyType, F: def(Elem) -> None](self, f: F):
+        """Invoke `f(item)` on every element in order without copying."""
         ...
 
 
@@ -42,19 +35,21 @@ trait _DictVisit:
 
 
 __extension List(_RefVisit):
-    def _visit_items[V: _ItemVisitor](self, mut visitor: V):
+    def _visit_items[Elem: AnyType, F: def(Elem) -> None](self, f: F):
+        comptime assert Elem == Self.T
         for i in range(len(self)):
-            visitor.visit(self[i])
+            f(rebind[Elem](self[i]))
 
 
 __extension Span(_RefVisit):
-    def _visit_items[V: _ItemVisitor](self, mut visitor: V):
+    def _visit_items[Elem: AnyType, F: def(Elem) -> None](self, f: F):
+        comptime assert Elem == Self.T
         comptime if Self.address_space == AddressSpace.generic:
             var s = rebind[Span[Self.T, Self.origin, address_space=.generic]](
                 self
             )
             for i in range(len(s)):
-                visitor.visit(s[i])
+                f(rebind[Elem](s[i]))
         else:
             comptime assert (
                 False
@@ -62,9 +57,10 @@ __extension Span(_RefVisit):
 
 
 __extension Array(_RefVisit):
-    def _visit_items[V: _ItemVisitor](self, mut visitor: V):
+    def _visit_items[Elem: AnyType, F: def(Elem) -> None](self, f: F):
+        comptime assert Elem == Self.T
         for i in range(Self.length):
-            visitor.visit(self[i])
+            f(rebind[Elem](self[i]))
 
 
 __extension Dict(_DictVisit):

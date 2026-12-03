@@ -49,7 +49,7 @@ __enum ErrorKind(Writable):
 
 
 @fieldwise_init
-struct CompileError(Copyable, Deinitable, Movable, Writable):
+struct CompileError(Copyable, Writable):
     """Structured compile-time diagnostic with exact template `line:col` and source excerpt.
     """
 
@@ -62,16 +62,8 @@ struct CompileError(Copyable, Deinitable, Movable, Writable):
 
     def format_diagnostic(self) -> String:
         var out = String(
-            "moud template compile error at line ",
-            self.line,
-            ", col ",
-            self.col,
-            " [",
-            self.kind,
-            "]: '",
-            self.token,
-            "' — ",
-            self.hint,
+            t"moud template compile error at line {self.line}, col {self.col}"
+            t" [{self.kind}]: '{self.token}' — {self.hint}"
         )
         if self.source_line.byte_length() > 0:
             var line_str = String(self.line)
@@ -102,9 +94,7 @@ __enum SlotMode(Writable):
 
 
 @fieldwise_init
-struct FieldPath(
-    Equatable, ImplicitlyCopyable, TrivialRegisterPassable, Writable
-):
+struct FieldPath(Equatable, TrivialRegisterPassable, Writable):
     """Compact compile-time value path across root struct or active `@for`/`@match` scopes.
 
     `scope` encoding:
@@ -132,32 +122,34 @@ struct FieldPath(
 
     def with_field(self, idx: UInt16) -> Self:
         var res = self
-        if res.depth == 0:
-            res.f0 = idx
-        elif res.depth == 1:
-            res.f1 = idx
-        elif res.depth == 2:
-            res.f2 = idx
-        elif res.depth == 3:
-            res.f3 = idx
+        match res.depth:
+            case 0:
+                res.f0 = idx
+            case 1:
+                res.f1 = idx
+            case 2:
+                res.f2 = idx
+            case 3:
+                res.f3 = idx
+            case _:
+                pass
         res.depth += 1
         return res
 
     @inline(.always)
     def field_at(self, step: Int) -> Int:
-        if step == 0:
-            return Int(self.f0)
-        elif step == 1:
-            return Int(self.f1)
-        elif step == 2:
-            return Int(self.f2)
-        else:
-            return Int(self.f3)
+        match step:
+            case 0:
+                return Int(self.f0)
+            case 1:
+                return Int(self.f1)
+            case 2:
+                return Int(self.f2)
+            case _:
+                return Int(self.f3)
 
 
-__union TemplateOp(
-    Equatable, ImplicitlyCopyable, TrivialRegisterPassable, Writable
-):
+__union TemplateOp(Equatable, TrivialRegisterPassable, Writable):
     """Trivial compile-time template IR unrolled via flat `comptime for` (zero runtime VM).
     """
 
@@ -202,8 +194,8 @@ __union TemplateOp(
 
 
 @fieldwise_init
-struct CompiledHeader(ImplicitlyCopyable, TrivialRegisterPassable):
-    """Fixed sizes returned by Pass 1 so Pass 2 allocates exact `StaticTuple`s.
+struct CompiledHeader(TrivialRegisterPassable):
+    """Fixed sizes returned by Pass 1 so Pass 2 allocates exact `.rodata` & IR storage.
     """
 
     var byte_len: Int
@@ -214,17 +206,15 @@ struct CompiledHeader(ImplicitlyCopyable, TrivialRegisterPassable):
 
 
 @fieldwise_init
-struct CompiledPlan[buf_len: Int, arr_len: Int](
-    ImplicitlyCopyable, TrivialRegisterPassable
-):
+struct CompiledPlan[buf_len: Int, arr_len: Int](Copyable):
     """Combined Pass 2 output holding both `.rodata` bytes and flat-block IR ops.
     """
 
-    var bytes: StaticTuple[Byte, Self.buf_len]
+    var bytes: Array[Byte, Self.buf_len]
     var ops: StaticTuple[TemplateOp, Self.arr_len]
 
 
-__union CompileOutcome(Copyable, Deinitable, Movable):
+__union CompileOutcome(Copyable):
     """Total, non-raising result of compiling a Maud DSL template at `comptime`.
     """
 
