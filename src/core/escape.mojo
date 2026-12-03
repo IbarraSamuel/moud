@@ -1,5 +1,6 @@
 """Zero-allocation HTML text, attribute, and raw-text (`<script>`/`<style>`) escaping."""
 
+from std.collections import ImmSpan
 from std.collections.string.string_span import get_static_string
 from std.sys import simd_width_of
 
@@ -40,7 +41,7 @@ def _ascii_lower(b: Byte) -> Byte:
 
 
 @inline(.always)
-def _find_next_escapable(ptr: ImmPointer[Byte, _], start: Int, end: Int) -> Int:
+def _find_next_escapable(bytes: ImmSpan[Byte, _], start: Int, end: Int) -> Int:
     """Return index of first HTML-escapable byte in `[start, end)`, or `end`.
 
     Uses portable SIMD chunk scanning (`simd_width_of[DType.uint8]()`) to skip
@@ -56,7 +57,10 @@ def _find_next_escapable(ptr: ImmPointer[Byte, _], start: Int, end: Int) -> Int:
         comptime quot = SIMD[.uint8, width](Byte(ord('"')))
         comptime apos = SIMD[.uint8, width](Byte(ord("'")))
 
+        var ptr = bytes.unsafe_ptr()
         while i + width <= end:
+            # SAFETY: `start >= 0` and `i + width <= end <= len(bytes)`, so the
+            # unaligned `width`-byte vector load is strictly in bounds.
             var chunk = ptr.unsafe_load[width=width, alignment=1](i)
             var hit = (
                 chunk.eq(amp)
@@ -70,7 +74,7 @@ def _find_next_escapable(ptr: ImmPointer[Byte, _], start: Int, end: Int) -> Int:
             i += width
 
     while i < end:
-        if _is_escapable(ptr[unsafe_offset=i]):
+        if _is_escapable(bytes[i]):
             return i
         i += 1
     return end
@@ -86,7 +90,9 @@ struct EscapingWriter[W: Writer, origin: MutOrigin](Writer):
     var _inner: MutPointer[Self.W, Self.origin]
 
     @inline(.always)
-    def __init__(out self, inner: MutPointer[Self.W, Self.origin]):
+    def __init__(
+        out self, inner: MutPointer[Self.W, Self.origin]
+    ) __accesses(none Self.origin):
         self._inner = inner
 
     @inline(.always)
@@ -99,22 +105,17 @@ struct EscapingWriter[W: Writer, origin: MutOrigin](Writer):
         if n == 0:
             return
 
-        var ptr = bytes.unsafe_ptr()
         var cursor = 0
         while cursor < n:
-            var next_esc = _find_next_escapable(ptr, cursor, n)
+            var next_esc = _find_next_escapable(bytes, cursor, n)
             if next_esc > cursor:
-                var clean = StringSpan(
-                    unsafe_from_utf8=Span(
-                        unsafe_ptr=ptr.unsafe_offset(cursor),
-                        length=next_esc - cursor,
-                    )
-                )
+                # SAFETY: `bytes` is valid UTF-8 and splits only at ASCII
+                # single-byte boundaries (`&`, `<`, `>`, `"`, `'`), so
+                # `bytes[cursor:next_esc]` is guaranteed valid UTF-8.
+                var clean = StringSpan(unsafe_from_utf8=bytes[cursor:next_esc])
                 self._inner[].write_string(clean)
             if next_esc < n:
-                self._inner[].write_string(
-                    _escape_entity(ptr[unsafe_offset=next_esc])
-                )
+                self._inner[].write_string(_escape_entity(bytes[next_esc]))
                 cursor = next_esc + 1
             else:
                 break
@@ -138,12 +139,11 @@ def _is_raw_pattern_prefix[
         comptime close_pat = StaticString("</script")
         var close_bytes = close_pat.as_bytes()
         if length < 8:
-            var cp = close_bytes.unsafe_ptr()
             for j in range(length):
-                if _ascii_lower(buf[j]) != cp[unsafe_offset=j]:
+                if _ascii_lower(buf[j]) != close_bytes[j]:
                     is_close = False
                     break
-            if is_close and lb == cp[unsafe_offset=length]:
+            if is_close and lb == close_bytes[length]:
                 return True
 
         # Check `<!--` (4 bytes)
@@ -151,12 +151,11 @@ def _is_raw_pattern_prefix[
         comptime comment_pat = StaticString("<!--")
         var comment_bytes = comment_pat.as_bytes()
         if length < 4:
-            var mp = comment_bytes.unsafe_ptr()
             for j in range(length):
-                if buf[j] != mp[unsafe_offset=j]:
+                if buf[j] != comment_bytes[j]:
                     is_comment = False
                     break
-            if is_comment and next_byte == mp[unsafe_offset=length]:
+            if is_comment and next_byte == comment_bytes[length]:
                 return True
         return False
     else:
@@ -165,11 +164,10 @@ def _is_raw_pattern_prefix[
         var style_bytes = style_pat.as_bytes()
         if length >= 7:
             return False
-        var sp = style_bytes.unsafe_ptr()
         for j in range(length):
-            if _ascii_lower(buf[j]) != sp[unsafe_offset=j]:
+            if _ascii_lower(buf[j]) != style_bytes[j]:
                 return False
-        return lb == sp[unsafe_offset=length]
+        return lb == style_bytes[length]
 
 
 struct RawTextWriter[tag: ContainerTag, W: Writer, origin: MutOrigin](Writer):
@@ -190,7 +188,9 @@ struct RawTextWriter[tag: ContainerTag, W: Writer, origin: MutOrigin](Writer):
     var _buf_len: Int
 
     @inline(.always)
-    def __init__(out self, inner: MutPointer[Self.W, Self.origin]):
+    def __init__(
+        out self, inner: MutPointer[Self.W, Self.origin]
+    ) __accesses(none Self.origin):
         comptime assert (
             Self.tag.is_raw_text()
         ), "RawTextWriter requires a raw-text tag (.script or .style)"
@@ -214,13 +214,10 @@ struct RawTextWriter[tag: ContainerTag, W: Writer, origin: MutOrigin](Writer):
     @inline(.always)
     def _flush_buf_raw(mut self):
         if self._buf_len > 0:
+            # SAFETY: `_buf[0:_buf_len]` only holds ASCII prefix bytes of
+            # `</script`, `<!--`, or `</style`, which are valid UTF-8.
             self._inner[].write_string(
-                StringSpan(
-                    unsafe_from_utf8=Span(
-                        unsafe_ptr=self._buf.unsafe_ptr(),
-                        length=self._buf_len,
-                    )
-                )
+                StringSpan(unsafe_from_utf8=Span(self._buf)[: self._buf_len])
             )
             self._buf_len = 0
 
@@ -231,23 +228,17 @@ struct RawTextWriter[tag: ContainerTag, W: Writer, origin: MutOrigin](Writer):
                 self._inner[].write_string(StaticString("<\\!--"))
             else:
                 self._inner[].write_string(StaticString("<\\/"))
+                # SAFETY: `_buf[2:8]` contains the 6 ASCII letters `script`
+                # (preserving original case), which is valid UTF-8.
                 self._inner[].write_string(
-                    StringSpan(
-                        unsafe_from_utf8=Span(
-                            unsafe_ptr=self._buf.unsafe_ptr().unsafe_offset(2),
-                            length=6,
-                        )
-                    )
+                    StringSpan(unsafe_from_utf8=Span(self._buf)[2:8])
                 )
         else:
             self._inner[].write_string(StaticString("\\3c /"))
+            # SAFETY: `_buf[2:7]` contains the 5 ASCII letters `style`
+            # (preserving original case), which is valid UTF-8.
             self._inner[].write_string(
-                StringSpan(
-                    unsafe_from_utf8=Span(
-                        unsafe_ptr=self._buf.unsafe_ptr().unsafe_offset(2),
-                        length=5,
-                    )
-                )
+                StringSpan(unsafe_from_utf8=Span(self._buf)[2:7])
             )
         self._buf_len = 0
 
@@ -257,29 +248,23 @@ struct RawTextWriter[tag: ContainerTag, W: Writer, origin: MutOrigin](Writer):
         if n == 0:
             return
 
-        var ptr = bytes.unsafe_ptr()
         var i = 0
-
         while i < n:
             if self._buf_len == 0:
                 var seg_start = i
-                while i < n and ptr[unsafe_offset=i] != Byte(ord("<")):
+                while i < n and bytes[i] != Byte(ord("<")):
                     i += 1
                 if i > seg_start:
+                    # SAFETY: `bytes` is valid UTF-8 and splits only at ASCII `<`.
                     self._inner[].write_string(
-                        StringSpan(
-                            unsafe_from_utf8=Span(
-                                unsafe_ptr=ptr.unsafe_offset(seg_start),
-                                length=i - seg_start,
-                            )
-                        )
+                        StringSpan(unsafe_from_utf8=bytes[seg_start:i])
                     )
                 if i < n:
                     self._buf[0] = Byte(ord("<"))
                     self._buf_len = 1
                     i += 1
             else:
-                var b = ptr[unsafe_offset=i]
+                var b = bytes[i]
                 if _is_raw_pattern_prefix[Self.tag](
                     self._buf, self._buf_len, b
                 ):
@@ -315,55 +300,41 @@ def comptime_escape_raw_text[tag: ContainerTag](text: StringSpan) -> String:
     var bytes = text.as_bytes()
     var n = len(bytes)
     var out = String(capacity_bytes=n)
-    var ptr = bytes.unsafe_ptr()
 
     var seg_start = 0
     var i = 0
     while i < n:
-        if ptr[unsafe_offset=i] == Byte(ord("<")):
+        if bytes[i] == Byte(ord("<")):
             comptime if tag == .script:
                 if i + 8 <= n:
                     comptime pat = StaticString("</script")
-                    var pp = pat.as_bytes().unsafe_ptr()
+                    var pat_bytes = pat.as_bytes()
                     var matched = True
                     for k in range(8):
-                        if (
-                            _ascii_lower(ptr[unsafe_offset=i + k])
-                            != pp[unsafe_offset=k]
-                        ):
+                        if _ascii_lower(bytes[i + k]) != pat_bytes[k]:
                             matched = False
                             break
                     if matched:
                         if i > seg_start:
+                            # SAFETY: `bytes` is valid UTF-8 split at ASCII `<`.
                             out += StringSpan(
-                                unsafe_from_utf8=Span(
-                                    unsafe_ptr=ptr.unsafe_offset(seg_start),
-                                    length=i - seg_start,
-                                )
+                                unsafe_from_utf8=bytes[seg_start:i]
                             )
                         out += StaticString("<\\/")
-                        out += StringSpan(
-                            unsafe_from_utf8=Span(
-                                unsafe_ptr=ptr.unsafe_offset(i + 2),
-                                length=6,
-                            )
-                        )
+                        # SAFETY: `bytes[i + 2 : i + 8]` matches ASCII `script`.
+                        out += StringSpan(unsafe_from_utf8=bytes[i + 2 : i + 8])
                         i += 8
                         seg_start = i
                         continue
                 if (
                     i + 4 <= n
-                    and ptr[unsafe_offset=i + 1] == Byte(ord("!"))
-                    and ptr[unsafe_offset=i + 2] == Byte(ord("-"))
-                    and ptr[unsafe_offset=i + 3] == Byte(ord("-"))
+                    and bytes[i + 1] == Byte(ord("!"))
+                    and bytes[i + 2] == Byte(ord("-"))
+                    and bytes[i + 3] == Byte(ord("-"))
                 ):
                     if i > seg_start:
-                        out += StringSpan(
-                            unsafe_from_utf8=Span(
-                                unsafe_ptr=ptr.unsafe_offset(seg_start),
-                                length=i - seg_start,
-                            )
-                        )
+                        # SAFETY: `bytes` is valid UTF-8 split at ASCII `<`.
+                        out += StringSpan(unsafe_from_utf8=bytes[seg_start:i])
                     out += StaticString("<\\!--")
                     i += 4
                     seg_start = i
@@ -371,42 +342,29 @@ def comptime_escape_raw_text[tag: ContainerTag](text: StringSpan) -> String:
             else:
                 if i + 7 <= n:
                     comptime pat = StaticString("</style")
-                    var pp = pat.as_bytes().unsafe_ptr()
+                    var pat_bytes = pat.as_bytes()
                     var matched = True
                     for k in range(7):
-                        if (
-                            _ascii_lower(ptr[unsafe_offset=i + k])
-                            != pp[unsafe_offset=k]
-                        ):
+                        if _ascii_lower(bytes[i + k]) != pat_bytes[k]:
                             matched = False
                             break
                     if matched:
                         if i > seg_start:
+                            # SAFETY: `bytes` is valid UTF-8 split at ASCII `<`.
                             out += StringSpan(
-                                unsafe_from_utf8=Span(
-                                    unsafe_ptr=ptr.unsafe_offset(seg_start),
-                                    length=i - seg_start,
-                                )
+                                unsafe_from_utf8=bytes[seg_start:i]
                             )
                         out += StaticString("\\3c /")
-                        out += StringSpan(
-                            unsafe_from_utf8=Span(
-                                unsafe_ptr=ptr.unsafe_offset(i + 2),
-                                length=5,
-                            )
-                        )
+                        # SAFETY: `bytes[i + 2 : i + 7]` matches ASCII `style`.
+                        out += StringSpan(unsafe_from_utf8=bytes[i + 2 : i + 7])
                         i += 7
                         seg_start = i
                         continue
         i += 1
 
     if seg_start < n:
-        out += StringSpan(
-            unsafe_from_utf8=Span(
-                unsafe_ptr=ptr.unsafe_offset(seg_start),
-                length=n - seg_start,
-            )
-        )
+        # SAFETY: `bytes` is valid UTF-8 and `seg_start` is an ASCII boundary.
+        out += StringSpan(unsafe_from_utf8=bytes[seg_start:n])
     return out^
 
 
@@ -416,27 +374,20 @@ def comptime_escape_html(text: StringSpan) -> String:
     var bytes = text.as_bytes()
     var n = len(bytes)
     var out = String(capacity_bytes=n)
-    var ptr = bytes.unsafe_ptr()
 
     var cursor = 0
     for i in range(n):
-        var b = ptr[unsafe_offset=i]
+        var b = bytes[i]
         if _is_escapable(b):
             if i > cursor:
-                out += StringSpan(
-                    unsafe_from_utf8=Span(
-                        unsafe_ptr=ptr.unsafe_offset(cursor), length=i - cursor
-                    )
-                )
+                # SAFETY: `bytes` is valid UTF-8 split only at ASCII bytes.
+                out += StringSpan(unsafe_from_utf8=bytes[cursor:i])
             out += _escape_entity(b)
             cursor = i + 1
 
     if cursor < n:
-        out += StringSpan(
-            unsafe_from_utf8=Span(
-                unsafe_ptr=ptr.unsafe_offset(cursor), length=n - cursor
-            )
-        )
+        # SAFETY: `bytes` is valid UTF-8 and `cursor` is an ASCII boundary.
+        out += StringSpan(unsafe_from_utf8=bytes[cursor:n])
     return out^
 
 

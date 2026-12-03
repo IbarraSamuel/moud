@@ -3,6 +3,7 @@
 from std.builtin._enum import __Enum
 from std.builtin.enum_like import EnumLike
 from std.builtin.variadics import ParameterList
+from std.collections.string import Codepoint
 from std.collections.string.string_span import get_static_string
 
 
@@ -32,14 +33,6 @@ def _is_ascii_whitespace(b: Byte) -> Bool:
     )
 
 
-@inline(.always)
-def _append_byte(mut out: String, b: Byte):
-    var tmp = b
-    out += StringSpan(
-        unsafe_from_utf8=Span(unsafe_ptr=Pointer(to=tmp), length=1)
-    )
-
-
 def _normalize_wire_name(raw: StaticString) -> String:
     """Normalize a Mojo `__enum` case name to its HTML5 wire spelling.
 
@@ -50,16 +43,16 @@ def _normalize_wire_name(raw: StaticString) -> String:
     """
     var bytes = raw.as_bytes()
     var n = len(bytes)
-    if n > 0 and bytes.unsafe_ptr()[unsafe_offset=n - 1] == Byte(ord("_")):
+    if n > 0 and bytes[n - 1] == Byte(ord("_")):
         n -= 1
 
     var out = String(capacity_bytes=n)
     for i in range(n):
-        var b = bytes.unsafe_ptr()[unsafe_offset=i]
+        var b = bytes[i]
         if b == Byte(ord("_")):
-            _append_byte(out, Byte(ord("-")))
+            out.write("-")
         else:
-            _append_byte(out, b)
+            out.write(Codepoint(b))
     return out^
 
 
@@ -69,21 +62,17 @@ def _matches_wire_name(candidate: StaticString, raw_case: StaticString) -> Bool:
     var c_bytes = candidate.as_bytes()
     var r_bytes = raw_case.as_bytes()
     var r_len = len(r_bytes)
-    if r_len > 0 and r_bytes.unsafe_ptr()[unsafe_offset=r_len - 1] == Byte(
-        ord("_")
-    ):
+    if r_len > 0 and r_bytes[r_len - 1] == Byte(ord("_")):
         r_len -= 1
 
     if len(c_bytes) != r_len:
         return False
 
-    var c_ptr = c_bytes.unsafe_ptr()
-    var r_ptr = r_bytes.unsafe_ptr()
     for i in range(r_len):
-        var rb = r_ptr[unsafe_offset=i]
+        var rb = r_bytes[i]
         if rb == Byte(ord("_")):
             rb = Byte(ord("-"))
-        if c_ptr[unsafe_offset=i] != rb:
+        if c_bytes[i] != rb:
             return False
     return True
 
@@ -125,12 +114,8 @@ def ascii_eq_ignore_case(a: StaticString, b: StaticString) -> Bool:
     var n = len(ab)
     if n != len(bb):
         return False
-    var ap = ab.unsafe_ptr()
-    var bp = bb.unsafe_ptr()
     for i in range(n):
-        if _ascii_to_lower(ap[unsafe_offset=i]) != _ascii_to_lower(
-            bp[unsafe_offset=i]
-        ):
+        if _ascii_to_lower(ab[i]) != _ascii_to_lower(bb[i]):
             return False
     return True
 
@@ -169,13 +154,12 @@ def is_valid_custom_tag(name: StaticString) -> Bool:
     if n < 2:
         return False
 
-    var ptr = bytes.unsafe_ptr()
-    if not _is_ascii_lower(ptr[unsafe_offset=0]):
+    if not _is_ascii_lower(bytes[0]):
         return False
 
     var has_hyphen = False
     for i in range(1, n):
-        var b = ptr[unsafe_offset=i]
+        var b = bytes[i]
         if b == Byte(ord("-")):
             has_hyphen = True
         elif (
@@ -191,19 +175,20 @@ def is_valid_custom_tag(name: StaticString) -> Bool:
     if not has_hyphen:
         return False
 
-    if (
-        name == "annotation-xml"
-        or name == "color-profile"
-        or name == "font-face"
-        or name == "font-face-src"
-        or name == "font-face-uri"
-        or name == "font-face-format"
-        or name == "font-face-name"
-        or name == "missing-glyph"
-    ):
-        return False
-
-    return True
+    match name:
+        case (
+            "annotation-xml"
+            | "color-profile"
+            | "font-face"
+            | "font-face-src"
+            | "font-face-uri"
+            | "font-face-format"
+            | "font-face-name"
+            | "missing-glyph"
+        ):
+            return False
+        case _:
+            return True
 
 
 def is_valid_attr_name(name: StaticString) -> Bool:
@@ -217,9 +202,8 @@ def is_valid_attr_name(name: StaticString) -> Bool:
     if n == 0:
         return False
 
-    var ptr = bytes.unsafe_ptr()
     for i in range(n):
-        var b = ptr[unsafe_offset=i]
+        var b = bytes[i]
         if b <= Byte(0x20) or b == Byte(0x7F):
             return False
         if (
@@ -246,10 +230,9 @@ def is_valid_class_list(classes: StaticString) -> Bool:
     if n == 0:
         return False
 
-    var ptr = bytes.unsafe_ptr()
     var has_non_space = False
     for i in range(n):
-        var b = ptr[unsafe_offset=i]
+        var b = bytes[i]
         if b < Byte(0x20) or b == Byte(0x7F):
             return False
         if b != Byte(ord(" ")):
@@ -268,27 +251,18 @@ def is_valid_html_comment(text: StaticString) -> Bool:
     if n == 0:
         return True
 
-    var ptr = bytes.unsafe_ptr()
-    if ptr[unsafe_offset=0] == Byte(ord(">")):
+    if bytes[0] == Byte(ord(">")):
         return False
-    if (
-        n >= 2
-        and ptr[unsafe_offset=0] == Byte(ord("-"))
-        and ptr[unsafe_offset=1] == Byte(ord(">"))
-    ):
+    if n >= 2 and bytes[0] == Byte(ord("-")) and bytes[1] == Byte(ord(">")):
         return False
-    if ptr[unsafe_offset=n - 1] == Byte(ord("-")):
+    if bytes[n - 1] == Byte(ord("-")):
         return False
 
     for i in range(n):
-        var b = ptr[unsafe_offset=i]
+        var b = bytes[i]
         if b == Byte(0):
             return False
-        if (
-            b == Byte(ord("-"))
-            and i + 1 < n
-            and ptr[unsafe_offset=i + 1] == Byte(ord("-"))
-        ):
+        if b == Byte(ord("-")) and i + 1 < n and bytes[i + 1] == Byte(ord("-")):
             return False
     return True
 
@@ -301,9 +275,8 @@ def is_valid_id(id_val: StaticString) -> Bool:
     if n == 0:
         return False
 
-    var ptr = bytes.unsafe_ptr()
     for i in range(n):
-        var b = ptr[unsafe_offset=i]
+        var b = bytes[i]
         if b <= Byte(0x20) or b == Byte(0x7F):
             return False
         if (

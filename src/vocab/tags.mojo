@@ -285,13 +285,15 @@ __enum SvgTag(Writable):
     @staticmethod
     def from_name(name: StaticString) -> Optional[Self]:
         """Resolve an SVG element wire name to its `SvgTag` case."""
-        if name == "clipPath":
-            return Self.clip_path
-        if name == "linearGradient":
-            return Self.linear_gradient
-        if name == "radialGradient":
-            return Self.radial_gradient
-        return lookup_enum_case[Self](name)
+        match name:
+            case "clipPath":
+                return Self.clip_path
+            case "linearGradient":
+                return Self.linear_gradient
+            case "radialGradient":
+                return Self.radial_gradient
+            case _:
+                return lookup_enum_case[Self](name)
 
 
 __enum Doctype(Writable):
@@ -306,13 +308,11 @@ __enum Doctype(Writable):
                 return StaticString("<!DOCTYPE html>")
 
 
-struct CustomTag[name: StaticString](
-    ImplicitlyCopyable, TrivialRegisterPassable
-):
+struct CustomTag[name: StaticString](TrivialRegisterPassable):
     """Compile-time validated WHATWG custom element name (Web Component)."""
 
     def __init__(out self):
-        comptime assert is_valid_custom_tag(Self.name), String(
+        comptime assert is_valid_custom_tag(Self.name), (
             t"Invalid HTML custom element name '{Self.name}': must start with a"
             t" lowercase ASCII letter, contain '-', use valid characters, and"
             t" not be a WHATWG reserved name."
@@ -320,16 +320,16 @@ struct CustomTag[name: StaticString](
 
     @staticmethod
     def open_prefix() -> StaticString:
-        comptime assert is_valid_custom_tag(Self.name), String(
-            t"Invalid HTML custom element name '{Self.name}'."
-        )
+        comptime assert is_valid_custom_tag(
+            Self.name
+        ), t"Invalid HTML custom element name '{Self.name}'."
         return get_static_string["<", Self.name]()
 
     @staticmethod
     def close_tag() -> StaticString:
-        comptime assert is_valid_custom_tag(Self.name), String(
-            t"Invalid HTML custom element name '{Self.name}'."
-        )
+        comptime assert is_valid_custom_tag(
+            Self.name
+        ), t"Invalid HTML custom element name '{Self.name}'."
         return get_static_string["</", Self.name, ">"]()
 
 

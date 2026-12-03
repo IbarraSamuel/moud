@@ -10,40 +10,12 @@ from std.reflection import reflect
 from ..core.escape import comptime_escape_html
 from ..vocab.attrs import BoolAttr, ValueAttr
 from ..vocab.names import (
+    ascii_eq_ignore_case,
     is_valid_attr_name,
     is_valid_class_list,
     is_valid_id,
 )
 from ..vocab.tags import ContainerTag, VoidTag
-
-
-# ===-----------------------------------------------------------------------===#
-# Local ASCII case-insensitive helper (used for HTML attribute collision checks)
-# ===-----------------------------------------------------------------------===#
-
-
-@inline(.always)
-def _ascii_lower(b: Byte) -> Byte:
-    if Byte(ord("A")) <= b <= Byte(ord("Z")):
-        return b + Byte(32)
-    return b
-
-
-def _ascii_eq_ci(a: StaticString, b: StaticString) -> Bool:
-    """Case-insensitive ASCII equality for HTML attribute wire names."""
-    var ab = a.as_bytes()
-    var bb = b.as_bytes()
-    var n = len(ab)
-    if n != len(bb):
-        return False
-    var ap = ab.unsafe_ptr()
-    var bp = bb.unsafe_ptr()
-    for i in range(n):
-        if _ascii_lower(ap[unsafe_offset=i]) != _ascii_lower(
-            bp[unsafe_offset=i]
-        ):
-            return False
-    return True
 
 
 # ===-----------------------------------------------------------------------===#
@@ -430,7 +402,7 @@ struct Field(ImplicitlyCopyable):
 
     def __init__(
         out self,
-        tag: FieldTag = FieldTag.auto(),
+        tag: FieldTag = .auto(),
         *,
         id: StaticString = "",
         cls: StaticString = "",
@@ -664,7 +636,7 @@ def struct_static_attrs_html[T: AnyType]() -> StaticString:
 
 def struct_effective_tag[T: AnyType]() -> ContainerTag:
     comptime explicit = struct_tag[T]()
-    comptime if case .Some(t) = explicit:
+    comptime if case .some(t) = explicit:
         return t
     comptime match struct_layout[T]():
         case .definition_list:
@@ -911,7 +883,7 @@ def field_label[T: AnyType, idx: Int]() -> Optional[StaticString]:
 
 def _field_display_label_str[T: AnyType, idx: Int]() -> String:
     comptime opt = field_label[T, idx]()
-    comptime if case .Some(lbl) = opt:
+    comptime if case .some(lbl) = opt:
         return comptime_escape_html(lbl)
     else:
         return comptime_escape_html(reflect[T].field_names()[idx])
@@ -952,7 +924,7 @@ def field_default_escaped[T: AnyType, idx: Int]() -> Optional[StaticString]:
     """Return comptime-escaped `.rodata` fallback text for field `idx`, or `None`.
     """
     comptime opt = field_default[T, idx]()
-    comptime if case .Some(txt) = opt:
+    comptime if case .some(txt) = opt:
         return get_static_string[comptime_escape_html(txt)]()
     else:
         return Optional[StaticString](None)
@@ -1067,7 +1039,7 @@ def field_is_dynamic_class_attr[T: AnyType, idx: Int]() -> Bool:
     """
     if not field_is_parent_attr[T, idx]():
         return False
-    comptime if case .Some(a) = field_attr[T, idx]():
+    comptime if case .some(a) = field_attr[T, idx]():
         return a == .class_
     else:
         return False
@@ -1076,13 +1048,13 @@ def field_is_dynamic_class_attr[T: AnyType, idx: Int]() -> Bool:
 def field_bound_attr_wire_name[T: AnyType, idx: Int]() -> StaticString:
     """Return the wire name of a field's bound attribute (`Attr`, `Flag`, `DataAttr`, or `HxAttr`).
     """
-    comptime if case .Some(a) = field_attr[T, idx]():
+    comptime if case .some(a) = field_attr[T, idx]():
         return ValueAttr.wire_name[a]()
-    comptime if case .Some(f) = field_flag[T, idx]():
+    comptime if case .some(f) = field_flag[T, idx]():
         return BoolAttr.wire_name[f]()
-    comptime if case .Some(suf) = field_data_suffix[T, idx]():
+    comptime if case .some(suf) = field_data_suffix[T, idx]():
         return get_static_string["data-", suf]()
-    comptime if case .Some(suf) = field_hx_suffix[T, idx]():
+    comptime if case .some(suf) = field_hx_suffix[T, idx]():
         return get_static_string["hx-", suf]()
     return StaticString("")
 
@@ -1249,12 +1221,12 @@ def validate_struct_html_annotations[T: AnyType]():
         comptime if _is_static_attr_or_flag[AT[i]]():
             comptime sk_i = _static_attr_or_flag_wire_name[AT[i]]()
             comptime if has_struct_id:
-                comptime assert not _ascii_eq_ci(sk_i, "id"), String(
+                comptime assert not ascii_eq_ignore_case(sk_i, "id"), String(
                     t"StaticAttr[.id, ...] collides with struct-level Id[...]"
                     t" on '{tname}'."
                 )
             comptime if has_struct_cls:
-                comptime assert not _ascii_eq_ci(sk_i, "class"), String(
+                comptime assert not ascii_eq_ignore_case(sk_i, "class"), String(
                     t"StaticAttr[.class_, ...] collides with struct-level"
                     t" Cls[...] on '{tname}' (use Cls[...] / Html(cls=...) to"
                     t" combine static classes)."
@@ -1262,7 +1234,9 @@ def validate_struct_html_annotations[T: AnyType]():
             comptime for j in range(i):
                 comptime if _is_static_attr_or_flag[AT[j]]():
                     comptime sk_j = _static_attr_or_flag_wire_name[AT[j]]()
-                    comptime assert not _ascii_eq_ci(sk_i, sk_j), String(
+                    comptime assert not ascii_eq_ignore_case(
+                        sk_i, sk_j
+                    ), String(
                         t"Duplicate static HTML attribute '{sk_i}' on struct"
                         t" '{tname}'."
                     )
@@ -1542,18 +1516,24 @@ def validate_struct_html_annotations[T: AnyType]():
                 comptime if _is_static_attr_or_flag[FT[k]]():
                     comptime fk = _static_attr_or_flag_wire_name[FT[k]]()
                     comptime if n_id > 0:
-                        comptime assert not _ascii_eq_ci(fk, "id"), String(
+                        comptime assert not ascii_eq_ignore_case(
+                            fk, "id"
+                        ), String(
                             t"StaticAttr[.id, ...] collides with Id[...] on"
                             t" field '{fname}' of '{tname}'."
                         )
                     comptime if has_fcls:
-                        comptime assert not _ascii_eq_ci(fk, "class"), String(
+                        comptime assert not ascii_eq_ignore_case(
+                            fk, "class"
+                        ), String(
                             t"StaticAttr[.class_, ...] collides with Cls[...]"
                             t" on field '{fname}' of '{tname}'."
                         )
                     comptime if n_void > 0:
                         comptime vk = field_bound_attr_wire_name[T, i]()
-                        comptime assert not _ascii_eq_ci(fk, vk), String(
+                        comptime assert not ascii_eq_ignore_case(
+                            fk, vk
+                        ), String(
                             t"Static attribute '{fk}' collides with bound"
                             t" attribute '{vk}' on Void field '{fname}' of"
                             t" '{tname}'."
@@ -1563,7 +1543,9 @@ def validate_struct_html_annotations[T: AnyType]():
                             comptime fm = _static_attr_or_flag_wire_name[
                                 FT[m]
                             ]()
-                            comptime assert not _ascii_eq_ci(fk, fm), String(
+                            comptime assert not ascii_eq_ignore_case(
+                                fk, fm
+                            ), String(
                                 t"Duplicate static HTML attribute '{fk}' on"
                                 t" field '{fname}' of '{tname}'."
                             )
@@ -1573,21 +1555,23 @@ def validate_struct_html_annotations[T: AnyType]():
         comptime if field_is_parent_attr[T, i]():
             comptime key_i = field_bound_attr_wire_name[T, i]()
             comptime if has_struct_id:
-                comptime assert not _ascii_eq_ci(key_i, "id"), String(
+                comptime assert not ascii_eq_ignore_case(key_i, "id"), String(
                     t"Field '{fname}' binds Attr[.id](), colliding with"
                     t" struct-level Id[...] on '{tname}'."
                 )
             comptime for s_idx in range(AT.length):
                 comptime if _is_static_attr_or_flag[AT[s_idx]]():
                     comptime sk = _static_attr_or_flag_wire_name[AT[s_idx]]()
-                    comptime assert not _ascii_eq_ci(key_i, sk), String(
+                    comptime assert not ascii_eq_ignore_case(key_i, sk), String(
                         t"Field '{fname}' binds '{key_i}', colliding with"
                         t" struct-level static attribute '{sk}' on '{tname}'."
                     )
             comptime for j in range(i):
                 comptime if field_is_parent_attr[T, j]():
                     comptime key_j = field_bound_attr_wire_name[T, j]()
-                    comptime assert not _ascii_eq_ci(key_i, key_j), String(
+                    comptime assert not ascii_eq_ignore_case(
+                        key_i, key_j
+                    ), String(
                         t"Duplicate bound HTML attribute '{key_i}' on struct"
                         t" '{tname}'."
                     )
