@@ -2,7 +2,7 @@
 
 Compile-time-first, zero-cost HTML & struct-to-HTML library for Mojo, inspired by Rust's [Maud](https://maud.lambda.xyz/).
 
-`moud` replaces procedural macros with Mojo's native compile-time engine (`comptime`, `StaticString` parameters, `global_constant` `.rodata` baking, heterogeneous variadic packs, `__enum`/`__union` ADTs, linear `not Deinitable` RAII types, `__extension` zero-copy visitors, `reflect[T]`, and `@__annotation`) — delivering **IDE errors first, hard `comptime` errors second, and zero runtime template parsing**.
+`moud` replaces procedural macros with Mojo's native compile-time engine (`comptime`, `StaticString` parameters, `global_constant` `.rodata` baking, heterogeneous variadic packs, `enum`/`union` ADTs, linear `not Deinitable` RAII types, `__extension` zero-copy visitors, `reflect[T]`, and `@__annotation`) — delivering **IDE errors first, hard `comptime` errors second, and zero runtime template parsing**.
 
 ---
 
@@ -10,10 +10,10 @@ Compile-time-first, zero-cost HTML & struct-to-HTML library for Mojo, inspired b
 
 1. **Zero-Cost `comptime` First**:
    - Opening/closing tags, static attributes, CSS class lists, reflection `<dt>`/`<th>` headers, and parsed Maud-style templates fold at compile time and live directly in binary `.rodata` via `get_static_string` and `global_constant`.
-   - Dynamic trees live flat on the stack in heterogeneous `Tuple[*Children]` or tagged `__union` values (`Either[A, B]`) and stream straight into any `Some[Writer]` (`String`, HTTP buffers, files, sockets) through a portable SIMD-accelerated `EscapingWriter` with zero intermediate `String` allocations.
+   - Dynamic trees live flat on the stack in heterogeneous `Tuple[*Children]` or tagged `union` values (`Either[A, B]`) and stream straight into any `Some[Writer]` (`String`, HTTP buffers, files, sockets) through a portable SIMD-accelerated `EscapingWriter` with zero intermediate `String` allocations.
    - Zero-copy collection iteration (`_RefVisit` `__extension` on `List`/`Span`/`Array`, `Borrow`, `Template.view`, `each_el`) eliminates hidden element copies and supports move-only (`MoveOnly`) collections across Layers 2, 3, and 4.
 2. **Enums & Unions Everywhere**:
-   - Closed HTML5 & SVG vocabularies (`ContainerTag`, `VoidTag`, `SvgTag`, `ValueAttr`, `BoolAttr`, `SvgAttr`, `InputType`, `HttpMethod`, `LinkTarget`, `ButtonType`, `Dir`, `LoadingMode`, `DecodingMode`, `CrossOrigin`, `ReferrerPolicy`, `AriaLive`, `EncType`, `FetchPriority`, `PreloadMode`, `ThScope`, `PopoverMode`, `AriaCurrent`, `Doctype`, `StructLayout`) are native Mojo `__enum` types (1-byte `UInt8` discriminant, automatic `Equatable`/`Hashable`/`TrivialRegisterPassable`, plus runtime HTML wire values via `wire_value(self)` and `Writable`).
+   - Closed HTML5 & SVG vocabularies (`ContainerTag`, `VoidTag`, `SvgTag`, `ValueAttr`, `BoolAttr`, `SvgAttr`, `InputType`, `HttpMethod`, `LinkTarget`, `ButtonType`, `Dir`, `LoadingMode`, `DecodingMode`, `CrossOrigin`, `ReferrerPolicy`, `AriaLive`, `EncType`, `FetchPriority`, `PreloadMode`, `ThScope`, `PopoverMode`, `AriaCurrent`, `Doctype`, `StructLayout`) are native Mojo `enum` types (1-byte `UInt8` discriminant, automatic `Equatable`/`Hashable`/`TrivialRegisterPassable`, plus runtime HTML wire values via `wire_value(self)` and `Writable`).
    - Contextual member syntax (`el[.article]`, `void[.br]`, `svg_el[.path]`, `Html(.article)`, `attr[.href]`, `input_type[.email]`, `link_target[.blank]`) gives instant IDE autocomplete and red-squiggle validation.
 3. **Fail-Fast Error Hierarchy — Never Compile Invalid HTML**:
    - **Stage 1 — IDE / Type-System Errors (First)**: Unknown tags (`.h99`), void elements used as containers (`el[.br]`, `Tag[.br]`), children passed to void elements (`void[.br]("x")`), unknown attributes (`.herf`), invalid constrained values (`input_type[.emial]`), or forgetting `with` on a linear `TagScope` fail immediately in the type checker.
@@ -28,7 +28,7 @@ Compile-time-first, zero-cost HTML & struct-to-HTML library for Mojo, inspired b
 
 ```text
 src/
-├── vocab/        Layer 0 — Closed HTML5 & SVG __enum vocabularies + WHATWG validators
+├── vocab/        Layer 0 — Closed HTML5 & SVG enum vocabularies + WHATWG validators
 ├── core/         Layer 1 — Render trait, SIMD EscapingWriter, WHATWG RawTextWriter, Borrow, Markup, Either, Fragment, zero-copy _RefVisit
 ├── dom/          Layer 2 — Zero-cost typed Element, VoidElement, SvgElement, single-attr shorthand, classes/cls_if, when_some/either_lazy/each_el
 ├── stream/       Layer 2b — Linear `not Deinitable` RAII `with`-block HtmlStream + opt-in AnyStream bridge (`stream_node`/`each_stream`)
@@ -36,13 +36,13 @@ src/
 └── struct_html/  Layer 4 — reflect[T] + `@__annotation` (`Html`/`Field`/`Text`/`Fmt`/...) struct-to-HTML engine & `table_of(...)`
 ```
 
-All layers share **Layer 0** as the single source of truth via `EnumLike._enum_case_names`: tag and attribute wire names (`class_` → `"class"`, `var_` → `"var"`, `aria_label` → `"aria-label"`, `SvgAttr.view_box` → `"viewBox"`, `LinkTarget.blank` → `"_blank"`) and DSL reverse lookups derive directly from the same `__enum` definitions and cannot drift.
+All layers share **Layer 0** as the single source of truth via `EnumLike._enum_case_names`: tag and attribute wire names (`class_` → `"class"`, `var_` → `"var"`, `aria_label` → `"aria-label"`, `SvgAttr.view_box` → `"viewBox"`, `LinkTarget.blank` → `"_blank"`) and DSL reverse lookups derive directly from the same `enum` definitions and cannot drift.
 
 ---
 
 ## Requirements & Setup
 
-`moud` targets nightly **Mojo `1.3.0.dev2026120205`** (uses native `__enum`, `__union`, `not Deinitable` linear types, `__extension`, `reflect[T]`, `@__annotation`, `__accesses(...)`, `ImmSpan`, and unified closures) and is managed with [Pixi](https://pixi.sh).
+`moud` targets stable **Mojo `1.3.0`** (uses native `enum`, `union`, `not Deinitable` linear types, `__extension`, `reflect[T]`, `@__annotation`, `__accesses(...)`, `ImmSpan`, and unified closures) and is managed with [Pixi](https://pixi.sh).
 
 ```bash
 git clone git@github.com:IbarraSamuel/moud.git
@@ -146,7 +146,7 @@ struct UserCard(Copyable, Movable, Render):
     var secret_token: String               # excluded completely at compile time
 ```
 
-- **Native Mojo types**: `List[T]`/`Span[T]`/`Array[T, N]` (including `MoveOnly` elements!) iterate with **0 copies** via `_RefVisit`; `Dict[K, V]` renders `<dl><dt>k</dt><dd>v</dd></dl>`; `__enum` renders clean wire/case names (never `__enum_storage` or `Enum.case`); `__union` dispatches active case payloads cleanly; `Tag[.script]`/`Tag[.style]` route through `RawTextWriter`.
+- **Native Mojo types**: `List[T]`/`Span[T]`/`Array[T, N]` (including `MoveOnly` elements!) iterate with **0 copies** via `_RefVisit`; `Dict[K, V]` renders `<dl><dt>k</dt><dd>v</dd></dl>`; `enum` renders clean wire/case names (never `__enum_storage` or `Enum.case`); `union` dispatches active case payloads cleanly; `Tag[.script]`/`Tag[.style]` route through `RawTextWriter`.
 - **Built-in `StructLayout` Presets & `table_of`**: Use `Layout[.semantic | .definition_list | .table_row | .list_items]` or call `struct_to_html(val)` on plain structs without `(Render)`. Use `validate_struct_html_annotations[T]()` to verify annotations explicitly at comptime.
 
 ```mojo
@@ -184,7 +184,7 @@ Write concise Maud-like templates that are **lexed, validated, static-coalesced 
 ```mojo
 from moud import Template, html, raw_static, render_to_string
 
-__enum Role:
+enum Role:
     case admin
     case member
 
@@ -270,7 +270,7 @@ var snippet = html[r"""
 | Conditional / optional attrs | `disabled?={flag}`, `title?={a.b}` | `BoolAttr` requires `Boolable` (`bool_attr={flag}` is a hard error!); `ValueAttr` requires `Optional` |
 | Conditionals | `@if [not] path { ... } @elif path { ... } @else { ... }` | Checks `conforms_to(FieldType, Boolable)` across root & loop paths |
 | Loops | `@for [i,] x in path { ... } @empty { ... }` | Zero-copy `_RefVisit` (`List`/`Span`/`Array`, incl. `MoveOnly`) + `Iterable` fallback; up to 4 nested loops |
-| Pattern matching | `@match path { .a { ... } .b(v) { {v} } _ { ... } }` | Exhaustive compile-time matching over `__enum`, `__union`, and `Optional[T]` |
+| Pattern matching | `@match path { .a { ... } .b(v) { {v} } _ { ... } }` | Exhaustive compile-time matching over `enum`, `union`, and `Optional[T]` |
 | Comments | `// line comment` | Stripped at compile time |
 | Non-strict attrs | `Template[T, dsl, strict_attrs=False]` | Opt-in for third-party attrs (`x-data`, `@click`, `:class`) while still rejecting illegal HTML5 attr chars |
 
@@ -382,9 +382,9 @@ Verified automatically by [tests/run_compile_fail.py](tests/run_compile_fail.py)
 
 | Stage | Invalid Code | Failure Mode |
 | :--- | :--- | :--- |
-| **Stage 1 (IDE / Type-System)** | `el[.h99]("x")` / `Tag[.bogus]()` / `svg_el[.bogus]()` | Closed `__enum` has no member `.h99` / `.bogus` |
+| **Stage 1 (IDE / Type-System)** | `el[.h99]("x")` / `Tag[.bogus]()` / `svg_el[.bogus]()` | Closed `enum` has no member `.h99` / `.bogus` |
 | **Stage 1 (IDE / Type-System)** | `el[.br]("x")` / `void[.div]()` / `void[.br]("child")` | Void vs container separation enforced in signature |
-| **Stage 1 (IDE / Type-System)** | `attr[.herf](...)` / `flag[.href](True)` / `input_type[.emial]()` | Closed attribute & constrained-value `__enum` mismatch |
+| **Stage 1 (IDE / Type-System)** | `attr[.herf](...)` / `flag[.href](True)` / `input_type[.emial]()` | Closed attribute & constrained-value `enum` mismatch |
 | **Stage 1 (Linear RAII)** | `var s = doc.open[.div]()` *(missing `with`)* | `'s' abandoned without being explicitly destroyed: TagScope must be used inside a 'with' block` |
 | **Stage 2 (`comptime assert`)** | `CustomTag["nohyphen"]()` / `CustomTag["font-face"]()` | Violates WHATWG custom element rules |
 | **Stage 2 (`comptime assert`)** | `attrs(cls["a"](), custom_attr["CLASS"]("b"))` / nested dupe / `el[.div](cls["a"](), id["x"]())` | Case-insensitive duplicate attribute / `"wrap multiple attributes in attrs(...)"` |
