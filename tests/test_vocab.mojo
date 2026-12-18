@@ -1,4 +1,4 @@
-"""Tests for Layer 0: typed HTML5 `__enum`/`__union` vocabulary and comptime validators."""
+"""Tests for Layer 0: typed HTML5 `enum`/`union` vocabulary and comptime validators."""
 
 from std.testing import TestSuite, assert_equal, assert_false, assert_true
 

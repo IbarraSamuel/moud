@@ -1,8 +1,7 @@
 """Typed `@__annotation` markers (`Tag[.h2]()`, `Attr[.href]()`, `Html(...)`, `Field(...)`) and comptime queries."""
 
-from std.builtin.enum_like import EnumLike
+from std.builtin._enum import EnumLike, __TupleLike
 from std.builtin.rebind import downcast
-from std.builtin.tuple import __TupleLike
 from std.builtin.variadics import TypeList
 from std.collections.string.string_span import get_static_string
 from std.reflection import reflect
@@ -23,7 +22,7 @@ from ..vocab.tags import ContainerTag, VoidTag
 # ===-----------------------------------------------------------------------===#
 
 
-__enum StructLayout(Writable):
+enum StructLayout(Writable):
     """Default structural HTML layout when rendering a struct via reflection."""
 
     case semantic  # <article> (or Tag[...]) with <div class="field"> children
@@ -32,7 +31,7 @@ __enum StructLayout(Writable):
     case list_items  # <ul><li>val1</li><li>val2</li>...</ul>
 
 
-__union FieldTag(Equatable, ImplicitlyCopyable):
+union FieldTag(Equatable, ImplicitlyCopyable):
     """Tag mode for consolidated `@__annotation(Field(...))` declarations."""
 
     case auto()
@@ -1149,7 +1148,7 @@ def validate_struct_html_annotations[T: AnyType]():
         T, EnumLike
     ), String(
         t"Struct-to-HTML reflection requires a Mojo struct (not an"
-        t" __enum/__union), got '{reflect[T].name()}'."
+        t" enum/union), got '{reflect[T].name()}'."
     )
 
     comptime AT = type_of(reflect[T].annotations()).Ts

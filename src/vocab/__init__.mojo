@@ -1,4 +1,4 @@
-"""Layer 0: Closed HTML5 & SVG `__enum` and `__union` vocabularies and comptime validators."""
+"""Layer 0: Closed HTML5 & SVG `enum` and `union` vocabularies and comptime validators."""
 
 from .attrs import (
     AriaCurrent,

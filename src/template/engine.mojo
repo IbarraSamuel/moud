@@ -1,9 +1,8 @@
 """Zero-cost flat-block runtime unrollers for struct-bound `Template`, `BorrowedTemplate`, `BoundTemplate`, and positional `html`."""
 
-from std.builtin.enum_like import EnumLike
+from std.builtin._enum import EnumLike, __TupleLike
 from std.builtin.globals import global_constant
 from std.builtin.rebind import downcast
-from std.builtin.tuple import __TupleLike
 from std.builtin.variadics import TypeList
 from std.collections import ImmSpan
 from std.reflection import reflect
@@ -104,7 +103,7 @@ def _is_vocab_enum[T: AnyType]() -> Bool:
 def _write_enum_like_val[
     T: EnumLike, mode: SlotMode
 ](value: T, mut writer: Some[Writer]):
-    """Render any non-Optional `__enum` or `__union` cleanly without leaking debug prefixes.
+    """Render any non-Optional `enum` or `union` cleanly without leaking debug prefixes.
     """
     comptime if T._enum_has_no_payloads:
         comptime if _is_vocab_enum[T]() and conforms_to(T, Writable):

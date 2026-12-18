@@ -1,8 +1,7 @@
 """Typed static & dynamic HTML/SVG attributes with compile-time folding and duplicate detection."""
 
-from std.builtin.enum_like import EnumLike
+from std.builtin._enum import EnumLike, __TupleLike
 from std.builtin.rebind import downcast
-from std.builtin.tuple import __TupleLike
 from std.builtin.variadics import TypeList
 from std.collections.string.string_span import get_static_string
 from std.reflection import reflect

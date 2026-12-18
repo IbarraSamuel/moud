@@ -288,13 +288,13 @@ struct ScriptStyleBox(Copyable, Movable, Render):
     var css: String
 
 
-__enum OrderStatus:
+enum OrderStatus:
     case pending
     case in_progress
     case shipped
 
 
-__enum RoleWritable(Writable):
+enum RoleWritable(Writable):
     case admin
     case viewer
 
@@ -306,7 +306,7 @@ struct Pill(Copyable, Movable, Render):
     var text: String
 
 
-__union BadgeUnion(Copyable, Movable):
+union BadgeUnion(Copyable, Movable):
     case none()
     case count(Int)
     case pill(Pill)
@@ -836,7 +836,7 @@ def test_enum_union_dict_and_annotated_writable_struct() raises:
         ),
     )
 
-    # struct_to_html on __enum / __union never leaks __enum_storage!
+    # struct_to_html on enum / union never leaks __enum_storage!
     assert_equal(struct_to_html(OrderStatus.shipped).html, "shipped")
     assert_equal(struct_to_html(RoleWritable.viewer).html, "viewer")
     assert_equal(struct_to_html(LinkTarget.blank).html, "_blank")

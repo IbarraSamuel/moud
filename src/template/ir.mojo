@@ -3,7 +3,7 @@
 from std.utils import StaticTuple
 
 
-__enum ErrorKind(Writable):
+enum ErrorKind(Writable):
     """Exhaustive set of compile-time Maud DSL validation errors."""
 
     case unexpected_token
@@ -83,7 +83,7 @@ struct CompileError(Copyable, Writable):
         return out^
 
 
-__enum SlotMode(Writable):
+enum SlotMode(Writable):
     """Escaping and rendering context for an interpolated template slot."""
 
     case html_text
@@ -149,7 +149,7 @@ struct FieldPath(Equatable, TrivialRegisterPassable, Writable):
                 return Int(self.f3)
 
 
-__union TemplateOp(Equatable, TrivialRegisterPassable, Writable):
+union TemplateOp(Equatable, TrivialRegisterPassable, Writable):
     """Trivial compile-time template IR unrolled via flat `comptime for` (zero runtime VM).
     """
 
@@ -214,7 +214,7 @@ struct CompiledPlan[buf_len: Int, arr_len: Int](Copyable):
     var ops: StaticTuple[TemplateOp, Self.arr_len]
 
 
-__union CompileOutcome(Copyable):
+union CompileOutcome(Copyable):
     """Total, non-raising result of compiling a Maud DSL template at `comptime`.
     """
 

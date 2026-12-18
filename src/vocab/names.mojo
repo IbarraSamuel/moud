@@ -1,7 +1,6 @@
 """Pure-comptime HTML5 wire-name derivation, lookup, and WHATWG spec validators."""
 
-from std.builtin._enum import __Enum
-from std.builtin.enum_like import EnumLike
+from std.builtin._enum import EnumLike, __Enum
 from std.builtin.variadics import ParameterList
 from std.collections.string import Codepoint
 from std.collections.string.string_span import get_static_string
@@ -34,7 +33,7 @@ def _is_ascii_whitespace(b: Byte) -> Bool:
 
 
 def _normalize_wire_name(raw: StaticString) -> String:
-    """Normalize a Mojo `__enum` case name to its HTML5 wire spelling.
+    """Normalize a Mojo `enum` case name to its HTML5 wire spelling.
 
     - Strips a trailing `_` used to escape Mojo keywords (`class_` -> `class`,
       `for_` -> `for`, `var_` -> `var`, `del_` -> `del`, `async_` -> `async`).
@@ -80,7 +79,9 @@ def _matches_wire_name(candidate: StaticString, raw_case: StaticString) -> Bool:
 def enum_wire_name_by_idx[E: EnumLike, case_idx: Int]() -> StaticString:
     """Return the compile-time `.rodata` HTML5 wire name for case `case_idx` of `E`.
     """
-    comptime raw = StaticString(ParameterList[E._enum_case_names]()[case_idx])
+    comptime raw = StaticString(
+        StringLiteral[ParameterList[E._enum_case_names]()[case_idx]]()
+    )
     return get_static_string[_normalize_wire_name(raw)]()
 
 
@@ -124,7 +125,9 @@ def lookup_enum_case_idx[E: EnumLike](name: StaticString) -> Optional[Int]:
     """Look up the discriminant index in `E` matching HTML5 wire name `name`."""
     comptime raw_names = ParameterList[E._enum_case_names]()
     comptime for i in range(raw_names.length):
-        if _matches_wire_name(name, StaticString(raw_names[i])):
+        if _matches_wire_name(
+            name, StaticString(StringLiteral[raw_names[i]]())
+        ):
             return i
     return None
 
@@ -132,10 +135,12 @@ def lookup_enum_case_idx[E: EnumLike](name: StaticString) -> Optional[Int]:
 def lookup_enum_case[
     E: __Enum & Copyable & Deinitable
 ](name: StaticString) -> Optional[E]:
-    """Look up an `__enum` value in `E` matching HTML5 wire name `name`."""
+    """Look up an `enum` value in `E` matching HTML5 wire name `name`."""
     comptime raw_names = ParameterList[E._enum_case_names]()
     comptime for i in range(raw_names.length):
-        if _matches_wire_name(name, StaticString(raw_names[i])):
+        if _matches_wire_name(
+            name, StaticString(StringLiteral[raw_names[i]]())
+        ):
             return E.__enum_init[i]()
     return None
 

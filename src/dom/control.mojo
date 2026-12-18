@@ -299,10 +299,10 @@ def each[
 
 def each[
     T: AnyType, origin: ImmOrigin
-](ref[origin] items: List[T]) -> EachDirect[T, origin]:
+](ref[origin] items: List[T]) -> EachDirect[T, type_of(Span(items)).origin]:
     """Stream each renderable item in `items` directly with zero copies and no callback.
     """
-    return EachDirect[T, origin](Span(items))
+    return EachDirect[T, type_of(Span(items)).origin](Span(items))
 
 
 def each[
@@ -321,10 +321,12 @@ def each[
     R: Movable & Deinitable,
     F: def(T) -> R,
     origin: ImmOrigin,
-](ref[origin] items: List[T], var render_fn: F) -> Each[T, R, F, origin]:
+](ref[origin] items: List[T], var render_fn: F) -> Each[
+    T, R, F, type_of(Span(items)).origin
+]:
     """Stream HTML rendered by `render_fn` for every item in `items` (borrowing `List`).
     """
-    return Each[T, R, F, origin](Span(items), render_fn^)
+    return Each[T, R, F, type_of(Span(items)).origin](Span(items), render_fn^)
 
 
 def each_el[
@@ -337,10 +339,14 @@ def each_el[
 
 def each_el[
     tag: ContainerTag, T: AnyType, origin: ImmOrigin
-](ref[origin] items: List[T]) -> EachEl[tag, NoAttrs, T, origin]:
+](ref[origin] items: List[T]) -> EachEl[
+    tag, NoAttrs, T, type_of(Span(items)).origin
+]:
     """Wrap each item of `items` in `<tag>...</tag>` with zero copies and no callback.
     """
-    return EachEl[tag, NoAttrs, T, origin](NoAttrs(), Span(items))
+    return EachEl[tag, NoAttrs, T, type_of(Span(items)).origin](
+        NoAttrs(), Span(items)
+    )
 
 
 def each_el[
@@ -353,6 +359,8 @@ def each_el[
 
 def each_el[
     A: AttrPack & Movable, //, tag: ContainerTag, T: AnyType, origin: ImmOrigin
-](var attrs: A, ref[origin] items: List[T]) -> EachEl[tag, A, T, origin]:
+](var attrs: A, ref[origin] items: List[T]) -> EachEl[
+    tag, A, T, type_of(Span(items)).origin
+]:
     """Wrap each item of `items` in `<tag ...>...</tag>` (borrowing `List`)."""
-    return EachEl[tag, A, T, origin](attrs^, Span(items))
+    return EachEl[tag, A, T, type_of(Span(items)).origin](attrs^, Span(items))

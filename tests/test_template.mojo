@@ -87,24 +87,24 @@ struct MoveOnlyGroup(Movable):
         self.tags = tags^
 
 
-__enum OrderStatus:
+enum OrderStatus:
     case active
     case in_progress
     case archived
 
 
-__enum Priority(Writable):
+enum Priority(Writable):
     case low
     case high
 
 
-__union ContentBlock(Movable):
+union ContentBlock(Movable):
     case text(String)
     case items(List[MoveOnlyTag])
     case empty()
 
 
-__union AttrTag(Copyable, Movable):
+union AttrTag(Copyable, Movable):
     case named(String)
     case none()
 
@@ -882,7 +882,7 @@ def test_inline_svg_and_relaxed_alpine_attrs() raises:
 
 
 # ===-----------------------------------------------------------------------===#
-# P2 Native `@match` on `__enum`, `__union`, and `Optional[List[T]]`
+# P2 Native `@match` on `enum`, `union`, and `Optional[List[T]]`
 # ===-----------------------------------------------------------------------===#
 
 

@@ -10,7 +10,7 @@ from .names import (
 )
 
 
-__enum ContainerTag(Writable):
+enum ContainerTag(Writable):
     """Standard HTML5 container elements that accept children and emit a closing tag.
 
     Void elements (`br`, `img`, `input`, etc.) are intentionally excluded and live
@@ -163,7 +163,7 @@ __enum ContainerTag(Writable):
         return lookup_enum_case[Self](name)
 
 
-__enum VoidTag(Writable):
+enum VoidTag(Writable):
     """The closed set of HTML5 void elements (no children, no closing tag)."""
 
     case area
@@ -206,7 +206,7 @@ __enum VoidTag(Writable):
         return lookup_enum_case[Self](name)
 
 
-__enum SvgTag(Writable):
+enum SvgTag(Writable):
     """Common inline SVG elements usable inside `<svg>`."""
 
     case path
@@ -296,7 +296,7 @@ __enum SvgTag(Writable):
                 return lookup_enum_case[Self](name)
 
 
-__enum Doctype(Writable):
+enum Doctype(Writable):
     """HTML document type declarations."""
 
     case html5
@@ -333,7 +333,7 @@ struct CustomTag[name: StaticString](TrivialRegisterPassable):
         return get_static_string["</", Self.name, ">"]()
 
 
-__union AnyTag(Equatable, ImplicitlyCopyable, Writable):
+union AnyTag(Equatable, ImplicitlyCopyable, Writable):
     """Unified tag ADT covering standard containers, void elements, and Web Components.
     """
 

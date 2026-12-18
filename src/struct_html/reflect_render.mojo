@@ -25,13 +25,13 @@ from .annotations import (
 
 
 def write_struct_html[T: AnyType](value: T, mut writer: Some[Writer]):
-    """Render any Mojo struct (or `__enum`/`__union`) `T` to HTML via compile-time reflection.
+    """Render any Mojo struct (or `enum`/`union`) `T` to HTML via compile-time reflection.
     """
     _reflect_render_struct(value, writer)
 
 
 def struct_to_html[T: AnyType](value: T) -> Markup:
-    """Render any Mojo struct (or `__enum`/`__union`) `T` into an owned `Markup` string.
+    """Render any Mojo struct (or `enum`/`union`) `T` into an owned `Markup` string.
     """
     comptime hint = _reflect_struct_size_hint[T]()
     var out = String(capacity_bytes=hint)

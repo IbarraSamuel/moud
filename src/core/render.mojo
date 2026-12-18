@@ -1,8 +1,7 @@
 """Core rendering trait (`Render`), pre-escaped HTML wrappers, sum types, and reflection defaults."""
 
-from std.builtin.enum_like import EnumLike
+from std.builtin._enum import EnumLike, __TupleLike
 from std.builtin.rebind import downcast
-from std.builtin.tuple import __TupleLike
 from std.builtin.variadics import ParameterList, TypeList
 from std.collections.string.string_span import get_static_string
 from std.reflection import reflect
@@ -159,7 +158,7 @@ struct Markup(Boolable, Copyable, Equatable, Render, Sized, Writable):
         return self.html^
 
     @inline(.always)
-    def as_span(ref self) -> StringSpan[origin_of(self.html)]:
+    def as_span(self) -> type_of(StringSpan(self.html)):
         return StringSpan(self.html)
 
     @inline(.always)
@@ -780,7 +779,7 @@ struct _ReflectDictVisitor[W: Writer, origin: MutOrigin](_DictVisitor):
 
 @inline(.always)
 def _render_enum_like_value[F: EnumLike](value: F, mut writer: Some[Writer]):
-    """Render any `__enum` (clean wire/case name) or `__union` (active case payload).
+    """Render any `enum` (clean wire/case name) or `union` (active case payload).
     """
     comptime if (F == LinkTarget or F == EncType) and conforms_to(F, Writable):
         var esc = EscapingWriter(writer)
@@ -1416,7 +1415,7 @@ def _reflect_render_struct[T: AnyType](this: T, mut writer: Some[Writer]):
 # ===-----------------------------------------------------------------------===#
 
 
-__union Either[A: Movable & Deinitable, B: Movable & Deinitable](
+union Either[A: Movable & Deinitable, B: Movable & Deinitable](
     Copyable where conforms_to(A, Copyable) and conforms_to(B, Copyable),
     Render,
 ):

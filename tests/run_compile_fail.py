@@ -40,7 +40,7 @@ from moud import (
 
 CASES: list[tuple[str, str, str]] = [
     # =========================================================================
-    # Stage 1: IDE / Type-System Errors (closed __enum / signature enforcement)
+    # Stage 1: IDE / Type-System Errors (closed enum / signature enforcement)
     # =========================================================================
     (
         "ide_unknown_container_tag",
@@ -392,7 +392,7 @@ CASES: list[tuple[str, str, str]] = [
     (
         "dsl_match_unknown_case",
         PRELUDE
-        + "__enum St:\n    case a\n    case b\n"
+        + "enum St:\n    case a\n    case b\n"
         + "@fieldwise_init\nstruct M:\n    var s: St\n"
         + 'def main(): Template[M, "@match s { .bogus { p {} } _ { p {} } }"].validate()\n',
         "ErrorKind.unknown_match_case",
@@ -400,7 +400,7 @@ CASES: list[tuple[str, str, str]] = [
     (
         "dsl_match_duplicate_case",
         PRELUDE
-        + "__enum St:\n    case a\n    case b\n"
+        + "enum St:\n    case a\n    case b\n"
         + "@fieldwise_init\nstruct M:\n    var s: St\n"
         + 'def main(): Template[M, "@match s { .a { p {} } .a { p {} } .b { p {} } }"].validate()\n',
         "ErrorKind.duplicate_match_case",
@@ -408,7 +408,7 @@ CASES: list[tuple[str, str, str]] = [
     (
         "dsl_match_non_exhaustive",
         PRELUDE
-        + "__enum St:\n    case a\n    case b\n"
+        + "enum St:\n    case a\n    case b\n"
         + "@fieldwise_init\nstruct M:\n    var s: St\n"
         + 'def main(): Template[M, "@match s { .a { p {} } }"].validate()\n',
         "ErrorKind.non_exhaustive_match",
@@ -416,7 +416,7 @@ CASES: list[tuple[str, str, str]] = [
     (
         "dsl_match_invalid_binding_on_unit_case",
         PRELUDE
-        + "__enum St:\n    case a\n    case b\n"
+        + "enum St:\n    case a\n    case b\n"
         + "@fieldwise_init\nstruct M:\n    var s: St\n"
         + 'def main(): Template[M, "@match s { .a(x) { p {} } _ { p {} } }"].validate()\n',
         "ErrorKind.invalid_match_binding",

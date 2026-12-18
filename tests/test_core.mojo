@@ -268,6 +268,7 @@ def test_borrow_empty_comment_either_copy_and_markup() raises:
     assert_false(m == "other")
     assert_equal(len(m), 29)
     assert_equal(m.byte_length(), 29)
+    assert_equal(m.as_span(), '<span class="badge">Hi</span>')
     assert_true(Bool(m))
     assert_false(Bool(Markup()))
     var s = m^.into_string()

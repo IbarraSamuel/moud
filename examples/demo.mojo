@@ -33,7 +33,7 @@ from moud import (
 )
 
 
-__enum MemberRole:
+enum MemberRole:
     case admin
     case member
 

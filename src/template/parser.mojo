@@ -1,8 +1,7 @@
 """Strict, total, non-raising `comptime` Maud DSL lexer, validator, and IR compiler."""
 
-from std.builtin.enum_like import EnumLike
+from std.builtin._enum import EnumLike, __TupleLike
 from std.builtin.rebind import downcast
-from std.builtin.tuple import __TupleLike
 from std.builtin.variadics import ParameterList, TypeList
 from std.reflection import reflect
 from std.utils import StaticTuple
@@ -365,7 +364,7 @@ def _eval_on_type[
             comptime E = downcast[T, EnumLike]
             comptime names = ParameterList[E._enum_case_names]()
             comptime for i in range(names.length):
-                if StaticString(names[i]) == name:
+                if StaticString(StringLiteral[names[i]]()) == name:
                     return _TypeQueryResult(True, False, i, reflect[T].name())
             return _TypeQueryResult(False, False, -1, reflect[T].name())
         else:
@@ -403,7 +402,10 @@ def _eval_on_type[
             comptime for i in range(names.length):
                 if i == arg_int:
                     return _TypeQueryResult(
-                        True, False, i, StaticString(names[i])
+                        True,
+                        False,
+                        i,
+                        StaticString(StringLiteral[names[i]]()),
                     )
             return _TypeQueryResult(False, False, -1, StaticString(""))
         else:
@@ -2657,10 +2659,7 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
                 String(
                     "'@match ",
                     display,
-                    (
-                        "' requires an EnumLike (__enum, __union, or Optional)"
-                        " field."
-                    ),
+                    "' requires an EnumLike (enum, union, or Optional) field.",
                 ),
             )
             return

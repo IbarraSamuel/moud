@@ -1,11 +1,11 @@
-"""Closed HTML5 & SVG attribute vocabularies and constrained attribute-value `__enum`s."""
+"""Closed HTML5 & SVG attribute vocabularies and constrained attribute-value `enum`s."""
 
 from std.collections.string.string_span import get_static_string
 
 from .names import enum_wire_name, enum_wire_name_runtime, lookup_enum_case
 
 
-__enum BoolAttr(Writable):
+enum BoolAttr(Writable):
     """Standard HTML5 boolean attributes (presence = true, absence = false)."""
 
     case allowfullscreen
@@ -60,7 +60,7 @@ __enum BoolAttr(Writable):
         return lookup_enum_case[Self](name)
 
 
-__enum ValueAttr(Writable):
+enum ValueAttr(Writable):
     """Standard HTML5 and ARIA key-value attributes."""
 
     # Global attributes
@@ -269,7 +269,7 @@ __enum ValueAttr(Writable):
         return lookup_enum_case[Self](name)
 
 
-__enum SvgAttr(Writable):
+enum SvgAttr(Writable):
     """Common inline SVG element attributes (including camelCase wire names)."""
 
     case xmlns
@@ -372,7 +372,7 @@ __enum SvgAttr(Writable):
 # ===-----------------------------------------------------------------------===#
 
 
-__enum InputType(Writable):
+enum InputType(Writable):
     """Valid `<input type="...">` values."""
 
     case button
@@ -409,7 +409,7 @@ __enum InputType(Writable):
         writer.write_string(self.wire_value())
 
 
-__enum HttpMethod(Writable):
+enum HttpMethod(Writable):
     """Valid `<form method="...">` values."""
 
     case get
@@ -427,7 +427,7 @@ __enum HttpMethod(Writable):
         writer.write_string(self.wire_value())
 
 
-__enum LinkTarget(Writable):
+enum LinkTarget(Writable):
     """Standard browsing-context `<a target="...">` keywords."""
 
     case self_
@@ -464,7 +464,7 @@ __enum LinkTarget(Writable):
         writer.write_string(self.wire_value())
 
 
-__enum ButtonType(Writable):
+enum ButtonType(Writable):
     """Valid `<button type="...">` values."""
 
     case button
@@ -482,7 +482,7 @@ __enum ButtonType(Writable):
         writer.write_string(self.wire_value())
 
 
-__enum Dir(Writable):
+enum Dir(Writable):
     """Valid `dir="..."` text-direction values."""
 
     case ltr
@@ -500,7 +500,7 @@ __enum Dir(Writable):
         writer.write_string(self.wire_value())
 
 
-__enum LoadingMode(Writable):
+enum LoadingMode(Writable):
     """Valid `loading="..."` values for `<img>` and `<iframe>`."""
 
     case lazy
@@ -517,7 +517,7 @@ __enum LoadingMode(Writable):
         writer.write_string(self.wire_value())
 
 
-__enum DecodingMode(Writable):
+enum DecodingMode(Writable):
     """Valid `decoding="..."` values for `<img>`."""
 
     case sync
@@ -535,7 +535,7 @@ __enum DecodingMode(Writable):
         writer.write_string(self.wire_value())
 
 
-__enum CrossOrigin(Writable):
+enum CrossOrigin(Writable):
     """Valid `crossorigin="..."` values."""
 
     case anonymous
@@ -552,7 +552,7 @@ __enum CrossOrigin(Writable):
         writer.write_string(self.wire_value())
 
 
-__enum ReferrerPolicy(Writable):
+enum ReferrerPolicy(Writable):
     """Valid `referrerpolicy="..."` values."""
 
     case no_referrer
@@ -575,7 +575,7 @@ __enum ReferrerPolicy(Writable):
         writer.write_string(self.wire_value())
 
 
-__enum AriaLive(Writable):
+enum AriaLive(Writable):
     """Valid `aria-live="..."` politeness values."""
 
     case off
@@ -593,7 +593,7 @@ __enum AriaLive(Writable):
         writer.write_string(self.wire_value())
 
 
-__enum EncType(Writable):
+enum EncType(Writable):
     """Valid `<form enctype="...">` MIME types."""
 
     case urlencoded
@@ -623,7 +623,7 @@ __enum EncType(Writable):
         writer.write_string(self.wire_value())
 
 
-__enum FetchPriority(Writable):
+enum FetchPriority(Writable):
     """Valid `fetchpriority="..."` hint values."""
 
     case high
@@ -641,7 +641,7 @@ __enum FetchPriority(Writable):
         writer.write_string(self.wire_value())
 
 
-__enum PreloadMode(Writable):
+enum PreloadMode(Writable):
     """Valid `<audio>` / `<video preload="...">` hint values."""
 
     case none
@@ -659,7 +659,7 @@ __enum PreloadMode(Writable):
         writer.write_string(self.wire_value())
 
 
-__enum ThScope(Writable):
+enum ThScope(Writable):
     """Valid `<th scope="...">` table header scope values."""
 
     case row
@@ -678,7 +678,7 @@ __enum ThScope(Writable):
         writer.write_string(self.wire_value())
 
 
-__enum PopoverMode(Writable):
+enum PopoverMode(Writable):
     """Valid `popover="..."` attribute modes."""
 
     case auto
@@ -696,7 +696,7 @@ __enum PopoverMode(Writable):
         writer.write_string(self.wire_value())
 
 
-__enum AriaCurrent(Writable):
+enum AriaCurrent(Writable):
     """Valid `aria-current="..."` values."""
 
     case page
@@ -718,7 +718,7 @@ __enum AriaCurrent(Writable):
         writer.write_string(self.wire_value())
 
 
-__union AttrKey(Equatable, ImplicitlyCopyable, Writable):
+union AttrKey(Equatable, ImplicitlyCopyable, Writable):
     """Unified attribute key ADT covering typed enums and validated prefixes."""
 
     case value(ValueAttr)
