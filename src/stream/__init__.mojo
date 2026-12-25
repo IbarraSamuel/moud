@@ -7,6 +7,7 @@ from .builder import (
     EachStream,
     HtmlStream,
     StreamNode,
+    SvgTagScope,
     TagScope,
     each_stream,
     html_stream,

@@ -1,11 +1,16 @@
 """Strict, total, non-raising `comptime` Maud DSL lexer, validator, and IR compiler."""
 
-from std.builtin._enum import EnumLike, __TupleLike
-from std.builtin.rebind import downcast
-from std.builtin.variadics import ParameterList, TypeList
 from std.reflection import reflect
 from std.utils import StaticTuple
 
+from .._compat import (
+    EnumLike,
+    ParameterList,
+    TypeList,
+    __TupleLike,
+    downcast,
+    is_optional_type,
+)
 from ..core import (
     Render,
     _RefVisit,
@@ -80,11 +85,7 @@ struct _ScopeStep(TrivialRegisterPassable):
 
 
 def _is_optional_type[T: AnyType]() -> Bool:
-    comptime if conforms_to(T, EnumLike):
-        comptime base = reflect[T].base_name()
-        return base == "Optional" or base == "OptionalReg"
-    else:
-        return False
+    return is_optional_type[T]()
 
 
 def _is_disallowed_collection[T: AnyType]() -> Bool:
@@ -95,6 +96,8 @@ def _is_disallowed_collection[T: AnyType]() -> Bool:
             or base == "Array"
             or base == "Dict"
             or base == "Span"
+            or base == "Set"
+            or base == "Deque"
         )
     else:
         return False
@@ -170,17 +173,13 @@ def _is_enum_payload_renderable[E: EnumLike, attr_only: Bool]() -> Bool:
                 comptime Elts = TypeList[
                     Trait=AnyType, downcast[CT, __TupleLike].__element_types
                 ]()
-                comptime if Elts.length == 0:
-                    pass
-                elif Elts.length == 1:
+                comptime for j in range(Elts.length):
                     comptime if attr_only:
-                        if not _type_is_attr_renderable[Elts[0]]():
+                        if not _type_is_attr_renderable[Elts[j]]():
                             return False
                     else:
-                        if not _type_is_text_renderable[Elts[0]]():
+                        if not _type_is_text_renderable[Elts[j]]():
                             return False
-                else:
-                    return False
             else:
                 return False
         return True
@@ -1449,7 +1448,10 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
             var idx_opt = self._parse_positional_slot_idx(start_line, start_col)
             guard case .some(idx) = idx_opt else:
                 return
-            if can_be_bool and not can_be_val:
+            if can_be_bool and can_be_val:
+                var off, ln = self._emit_rodata_only(String(" ", attr_name))
+                self._emit_op(TemplateOp.pos_dual_attr(off, ln, UInt16(idx)))
+            elif can_be_bool and not can_be_val:
                 var off, ln = self._emit_rodata_only(String(" ", attr_name))
                 self._emit_op(TemplateOp.pos_bool_attr(off, ln, UInt16(idx)))
             else:
@@ -1712,6 +1714,15 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
                     )
                     var new_off, new_ln = self._emit_rodata_only(span)
                     self._emit_op(TemplateOp.pos_opt_attr(new_off, new_ln, idx))
+                case .pos_dual_attr(off, ln, idx):
+                    # SAFETY: `(off, ln)` was recorded by `_emit_rodata_only` on UTF-8.
+                    var span = StringSpan(
+                        unsafe_from_utf8=src_span[Int(off) : Int(off + ln)]
+                    )
+                    var new_off, new_ln = self._emit_rodata_only(span)
+                    self._emit_op(
+                        TemplateOp.pos_dual_attr(new_off, new_ln, idx)
+                    )
                 case _:
                     self._emit_op(op)
 
@@ -2443,10 +2454,80 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
             return
 
         var prev_raw_mode = self.raw_text_mode
+        var entering_raw_text = is_raw_text_tag != 0 and self.raw_text_mode == 0
         if is_raw_text_tag != 0:
             self.raw_text_mode = is_raw_text_tag
         if is_svg_root:
             self.svg_depth += 1
+
+        if entering_raw_text:
+            var raw_saved_ops = self.cur_ops^
+            var raw_saved_coalesce = self.can_coalesce
+            var raw_byte_start = self.bytes.byte_length()
+            self.cur_ops = List[TemplateOp]()
+            self.can_coalesce = False
+
+            self._parse_nodes(stop_at_rbrace=True)
+
+            var raw_ops = self.cur_ops^
+            self.cur_ops = raw_saved_ops^
+            self.can_coalesce = raw_saved_coalesce
+
+            if is_svg_root:
+                self.svg_depth -= 1
+            self.raw_text_mode = prev_raw_mode
+            self.depth -= 1
+            if self.error is not None:
+                return
+            if self._eof() or self._peek() != Byte(ord("}")):
+                self._fail(
+                    .unclosed_brace,
+                    start_line,
+                    start_col,
+                    String(tag_name),
+                    String("Unclosed '{' for <", tag_name, ">."),
+                )
+                return
+            _ = self._advance()  # '}'
+
+            var has_dynamic_raw = False
+            if len(raw_ops) > 1:
+                has_dynamic_raw = True
+            elif len(raw_ops) == 1:
+                if case .static_slice(_, _) = raw_ops[0]:
+                    has_dynamic_raw = False
+                else:
+                    has_dynamic_raw = True
+
+            if not has_dynamic_raw:
+                var raw_end = self.bytes.byte_length()
+                if raw_end > raw_byte_start:
+                    # SAFETY: `self.bytes` stores valid UTF-8 written by this
+                    # compiler and `raw_byte_start` precedes raw literal bytes.
+                    var raw_copy = String(
+                        StringSpan(
+                            unsafe_from_utf8=self.bytes.as_bytes()[
+                                raw_byte_start:raw_end
+                            ]
+                        )
+                    )
+                    self.bytes.resize(raw_byte_start)
+                    if is_raw_text_tag == 1:
+                        self._emit_static_bytes(
+                            comptime_escape_raw_text[.script](raw_copy)
+                        )
+                    else:
+                        self._emit_static_bytes(
+                            comptime_escape_raw_text[.style](raw_copy)
+                        )
+            else:
+                var bs, be = self._flush_list_to_final(raw_ops)
+                self._emit_op(
+                    TemplateOp.raw_text_block(is_raw_text_tag == 2, bs, be)
+                )
+
+            self._emit_static_bytes(String("</", tag_name, ">"))
+            return
 
         self._parse_nodes(stop_at_rbrace=True)
 
@@ -3060,16 +3141,7 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
                 var lit_opt = self._read_string_lit()
                 guard case .some(lit) = lit_opt else:
                     return
-                if self.raw_text_mode == 1:
-                    self._emit_static_bytes(
-                        comptime_escape_raw_text[.script](lit)
-                    )
-                elif self.raw_text_mode == 2:
-                    self._emit_static_bytes(
-                        comptime_escape_raw_text[.style](lit)
-                    )
-                else:
-                    self._emit_static_bytes(lit)
+                self._emit_static_bytes(lit)
                 return
             if self._peek() == Byte(ord("{")):
                 var mode = SlotMode.raw_html
@@ -3279,6 +3351,17 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
                         return
                     _ = self._advance()
                     self.depth += 1
+                    if self.depth > _max_nesting:
+                        self._fail(
+                            .max_nesting_exceeded,
+                            self.line,
+                            self.col,
+                            String("@empty"),
+                            String(
+                                "Template nesting depth exceeded limit of 64."
+                            ),
+                        )
+                        return
                     empty_s, empty_e = self._parse_block(stop_at_rbrace=True)
                     self.depth -= 1
                     if self.error is not None:
@@ -3380,14 +3463,7 @@ struct _DslCompiler[T: AnyType, is_positional: Bool, strict_attrs: Bool]:
                             self.line = sl
                             self.col = sc
                             break
-                    if self.raw_text_mode == 1:
-                        self._emit_static_bytes(
-                            comptime_escape_raw_text[.script](combined)
-                        )
-                    else:
-                        self._emit_static_bytes(
-                            comptime_escape_raw_text[.style](combined)
-                        )
+                    self._emit_static_bytes(combined)
                 else:
                     var lit_opt = self._read_string_lit()
                     guard case .some(lit) = lit_opt else:

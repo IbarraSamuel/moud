@@ -1,11 +1,21 @@
 """Core rendering trait (`Render`), pre-escaped HTML wrappers, sum types, and reflection defaults."""
 
-from std.builtin._enum import EnumLike, __TupleLike
-from std.builtin.rebind import downcast
-from std.builtin.variadics import ParameterList, TypeList
 from std.collections.string.string_span import get_static_string
 from std.reflection import reflect
 
+from .._compat import (
+    DictKeyType,
+    DictValType,
+    EnumLike,
+    OptionalInner,
+    TypeList,
+    __TupleLike,
+    downcast,
+    is_optional_type,
+    optional_is_some,
+    optional_some_ref,
+    visit_optional,
+)
 from ..struct_html.annotations import (
     StructLayout,
     _is_direct_emptiable,
@@ -40,10 +50,14 @@ from ..struct_html.annotations import (
     struct_static_attrs_html,
     validate_struct_html_annotations,
 )
-from ..vocab.attrs import BoolAttr, EncType, LinkTarget, ValueAttr
-from ..vocab.names import enum_wire_name_by_idx, is_valid_html_comment
+from ..vocab.attrs import BoolAttr, ValueAttr
+from ..vocab.names import (
+    _WireWritable,
+    enum_wire_name_by_idx,
+    is_valid_html_comment,
+)
 from ..vocab.tags import ContainerTag, Doctype, VoidTag
-from ._ref_visit import _DictVisit, _DictVisitor, _RefVisit
+from ._ref_visit import _DictVisit, _RefVisit
 from .escape import (
     EscapingWriter,
     RawTextWriter,
@@ -85,6 +99,8 @@ struct PreEscaped[origin: ImmOrigin](Render, TrivialRegisterPassable, Writable):
     """Non-owning view of pre-escaped raw HTML (equivalent to Maud's `PreEscaped<&str>`).
     """
 
+    comptime static_size_hint: Int = 0
+
     var raw: StringSpan[Self.origin]
 
     @inline(.always)
@@ -116,6 +132,8 @@ def raw_static(html: StaticString) -> PreEscaped[ImmStaticOrigin]:
 struct Markup(Boolable, Copyable, Equatable, Render, Sized, Writable):
     """Owned pre-escaped HTML string (equivalent to Maud's `Markup = PreEscaped<String>`).
     """
+
+    comptime static_size_hint: Int = 0
 
     var html: String
 
@@ -175,37 +193,30 @@ struct Markup(Boolable, Copyable, Equatable, Render, Sized, Writable):
 # ===-----------------------------------------------------------------------===#
 
 
-def _is_optional[T: AnyType]() -> Bool:
-    return conforms_to(T, EnumLike) and (
-        reflect[T].base_name() == "Optional"
-        or reflect[T].base_name() == "OptionalReg"
-    )
-
-
 def _is_disallowed_collection[T: AnyType]() -> Bool:
-    comptime base = reflect[T].base_name()
-    return base == "List" or base == "Array" or base == "Dict" or base == "Span"
+    comptime if reflect[T].is_struct():
+        comptime base = reflect[T].base_name()
+        return (
+            base == "List"
+            or base == "Array"
+            or base == "Dict"
+            or base == "Span"
+            or base == "Set"
+            or base == "Deque"
+        )
+    else:
+        return False
 
 
 @inline(.always)
 def _write_optional_html[T: EnumLike](value: T, mut writer: Some[Writer]):
-    """Unwrap an `Optional`/`OptionalReg` via `EnumLike` without copying the payload.
+    """Unwrap an `Optional`/`OptionalReg` via `_compat` without copying the payload.
     """
-    comptime SomeTuple = TypeList[Trait=AnyType, T._enum_case_types]()[1]
-    comptime assert conforms_to(
-        SomeTuple, __TupleLike
-    ), "Optional Some payload must be a Tuple"
-    comptime InnerTypes = TypeList[
-        Trait=AnyType, downcast[SomeTuple, __TupleLike].__element_types
-    ]()
-    comptime assert (
-        SomeTuple == Tuple[*InnerTypes] and InnerTypes.length == 1
-    ), "Optional Some payload must be a single-element Tuple"
 
-    if value._get_enum_discriminant() == 1:
-        # SAFETY: Discriminant `1` selects `Optional.some`'s payload tuple.
-        ref payload = value._unsafe_get_enum_payload[1]()
-        write_html_value(payload[0], writer)
+    def _emit(inner: OptionalInner[T]) {mut writer}:
+        write_html_value(inner, writer)
+
+    visit_optional(value, _emit)
 
 
 def is_html_value_renderable[T: AnyType]() -> Bool:
@@ -213,15 +224,8 @@ def is_html_value_renderable[T: AnyType]() -> Bool:
     """
     comptime if conforms_to(T, Render):
         return True
-    elif _is_optional[T]():
-        comptime SomeTuple = TypeList[
-            Trait=AnyType, downcast[T, EnumLike]._enum_case_types
-        ]()[1]
-        comptime assert conforms_to(SomeTuple, __TupleLike)
-        comptime InnerTypes = TypeList[
-            Trait=AnyType, downcast[SomeTuple, __TupleLike].__element_types
-        ]()
-        return is_html_value_renderable[InnerTypes[0]]()
+    elif is_optional_type[T]():
+        return is_html_value_renderable[OptionalInner[downcast[T, EnumLike]]]()
     elif _is_disallowed_collection[T]():
         return False
     elif conforms_to(T, Writable):
@@ -236,7 +240,7 @@ def write_html_value[T: AnyType](value: T, mut writer: Some[Writer]):
     """
     comptime if conforms_to(T, Render):
         value.render_to(writer)
-    elif conforms_to(T, EnumLike) and _is_optional[T]():
+    elif conforms_to(T, EnumLike) and is_optional_type[T]():
         _write_optional_html(value, writer)
     elif _is_disallowed_collection[T]():
         comptime assert False, String(
@@ -258,21 +262,10 @@ def write_html_value[T: AnyType](value: T, mut writer: Some[Writer]):
 def _write_raw_text_inner[
     tag: ContainerTag, T: AnyType, W: Writer, origin: MutOrigin
 ](value: T, mut raw_w: RawTextWriter[tag, W, origin]):
-    comptime if conforms_to(T, EnumLike) and _is_optional[T]():
-        comptime SomeTuple = TypeList[
-            Trait=AnyType, downcast[T, EnumLike]._enum_case_types
-        ]()[1]
-        comptime assert conforms_to(SomeTuple, __TupleLike)
-        comptime InnerTypes = TypeList[
-            Trait=AnyType, downcast[SomeTuple, __TupleLike].__element_types
-        ]()
-        comptime assert (
-            SomeTuple == Tuple[*InnerTypes] and InnerTypes.length == 1
-        )
-        if value._get_enum_discriminant() == 1:
-            # SAFETY: Discriminant `1` selects `Optional.some`'s payload tuple.
-            ref payload = value._unsafe_get_enum_payload[1]()
-            _write_raw_text_inner(payload[0], raw_w)
+    comptime if conforms_to(T, EnumLike) and is_optional_type[T]():
+        if optional_is_some(value):
+            ref inner = optional_some_ref(value)[]
+            _write_raw_text_inner(inner, raw_w)
     elif _is_disallowed_collection[T]():
         comptime assert False, String(
             t"Cannot render collection '{reflect[T].name()}' directly inside"
@@ -528,55 +521,49 @@ def _reflect_struct_size_hint[T: AnyType]() -> Int:
     comptime if not reflect[T].is_struct() or conforms_to(T, EnumLike):
         return 0
     else:
-        comptime bn = reflect[T].base_name()
-        comptime if T == Markup or bn == "PreEscaped":
-            return 0
-        else:
-            comptime tag = struct_effective_tag[T]()
-            comptime layout = struct_layout[T]()
-            var total = (
-                ContainerTag.open_prefix[tag]().byte_length()
-                + 1
-                + ContainerTag.close_tag[tag]().byte_length()
-            )
-            comptime if case .some(id_val) = struct_id[T]():
-                total += 6 + id_val.byte_length()
-            comptime cls_val = struct_classes[T]()
-            comptime if cls_val.byte_length() > 0:
-                total += 9 + cls_val.byte_length()
-            total += struct_static_attrs_html[T]().byte_length()
+        comptime tag = struct_effective_tag[T]()
+        comptime layout = struct_layout[T]()
+        var total = (
+            ContainerTag.open_prefix[tag]().byte_length()
+            + 1
+            + ContainerTag.close_tag[tag]().byte_length()
+        )
+        comptime if case .some(id_val) = struct_id[T]():
+            total += 6 + id_val.byte_length()
+        comptime cls_val = struct_classes[T]()
+        comptime if cls_val.byte_length() > 0:
+            total += 9 + cls_val.byte_length()
+        total += struct_static_attrs_html[T]().byte_length()
 
-            comptime count = reflect[T].field_count()
-            comptime for i in range(count):
-                comptime if (
-                    not field_is_skipped[T, i]()
-                    and not field_is_parent_attr[T, i]()
-                    and not field_is_flattened[T, i]()
-                    and not field_is_text[T, i]()
-                ):
-                    comptime if case .some(vtag) = field_void[T, i]():
-                        total += (
-                            _field_void_prefix[T, i, vtag]().byte_length() + 1
-                        )
-                    elif case .some(ftag) = field_tag[T, i]():
-                        total += (
-                            _field_open_tag[T, i, ftag]().byte_length()
-                            + ContainerTag.close_tag[ftag]().byte_length()
-                        )
-                    else:
-                        total += _field_layout_open_tag[
-                            T, i, layout
-                        ]().byte_length()
-                        comptime match layout:
-                            case .definition_list:
-                                total += 5  # </dd>
-                            case .table_row:
-                                total += 5  # </td>
-                            case .list_items:
-                                total += 5  # </li>
-                            case .semantic:
-                                total += 6  # </div>
-            return total
+        comptime count = reflect[T].field_count()
+        comptime for i in range(count):
+            comptime if (
+                not field_is_skipped[T, i]()
+                and not field_is_parent_attr[T, i]()
+                and not field_is_flattened[T, i]()
+                and not field_is_text[T, i]()
+            ):
+                comptime if case .some(vtag) = field_void[T, i]():
+                    total += _field_void_prefix[T, i, vtag]().byte_length() + 1
+                elif case .some(ftag) = field_tag[T, i]():
+                    total += (
+                        _field_open_tag[T, i, ftag]().byte_length()
+                        + ContainerTag.close_tag[ftag]().byte_length()
+                    )
+                else:
+                    total += _field_layout_open_tag[
+                        T, i, layout
+                    ]().byte_length()
+                    comptime match layout:
+                        case .definition_list:
+                            total += 5  # </dd>
+                        case .table_row:
+                            total += 5  # </td>
+                        case .list_items:
+                            total += 5  # </li>
+                        case .semantic:
+                            total += 6  # </div>
+        return total
 
 
 @inline(.always)
@@ -599,23 +586,12 @@ def _is_direct_value_empty[F: AnyType](value: F) -> Bool:
 
 @inline(.always)
 def _is_value_empty[F: AnyType](value: F) -> Bool:
-    comptime if _is_optional[F]():
+    comptime if is_optional_type[F]():
         comptime assert conforms_to(F, EnumLike)
-        comptime SomeTuple = TypeList[
-            Trait=AnyType, downcast[F, EnumLike]._enum_case_types
-        ]()[1]
-        comptime assert conforms_to(SomeTuple, __TupleLike)
-        comptime InnerTypes = TypeList[
-            Trait=AnyType, downcast[SomeTuple, __TupleLike].__element_types
-        ]()
-        comptime assert (
-            SomeTuple == Tuple[*InnerTypes] and InnerTypes.length == 1
-        )
-        if value._get_enum_discriminant() == 0:
+        if not optional_is_some(value):
             return True
-        # SAFETY: Discriminant is non-zero (`1`), so `Optional.some` is active.
-        ref payload = value._unsafe_get_enum_payload[1]()
-        return _is_direct_value_empty(payload[0])
+        ref inner = optional_some_ref(value)[]
+        return _is_direct_value_empty(inner)
     else:
         return _is_direct_value_empty(value)
 
@@ -623,24 +599,14 @@ def _is_value_empty[F: AnyType](value: F) -> Bool:
 @inline(.always)
 def _should_emit_default[F: AnyType](value: F) -> Bool:
     """True when `value` is `None`, or (for emptiable types) empty."""
-    comptime if _is_optional[F]():
+    comptime if is_optional_type[F]():
         comptime assert conforms_to(F, EnumLike)
-        if value._get_enum_discriminant() == 0:
+        if not optional_is_some(value):
             return True
-        comptime SomeTuple = TypeList[
-            Trait=AnyType, downcast[F, EnumLike]._enum_case_types
-        ]()[1]
-        comptime assert conforms_to(SomeTuple, __TupleLike)
-        comptime InnerTypes = TypeList[
-            Trait=AnyType, downcast[SomeTuple, __TupleLike].__element_types
-        ]()
-        comptime assert (
-            SomeTuple == Tuple[*InnerTypes] and InnerTypes.length == 1
-        )
-        comptime if _is_direct_emptiable[InnerTypes[0]]():
-            # SAFETY: Discriminant is non-zero (`1`), so `Optional.some` is active.
-            ref payload = value._unsafe_get_enum_payload[1]()
-            return _is_direct_value_empty(payload[0])
+        comptime InnerT = OptionalInner[downcast[F, EnumLike]]
+        comptime if _is_direct_emptiable[InnerT]():
+            ref inner = optional_some_ref(value)[]
+            return _is_direct_value_empty(inner)
         else:
             return False
     else:
@@ -675,10 +641,10 @@ def _write_enum_like_attr[F: EnumLike](value: F, mut writer: Some[Writer]):
 
 @inline(.always)
 def _write_attr_inner_escaped[F: AnyType](value: F, mut writer: Some[Writer]):
-    comptime if (F == LinkTarget or F == EncType) and conforms_to(F, Writable):
+    comptime if conforms_to(F, _WireWritable):
         var esc = EscapingWriter(writer)
         value.write_to(esc)
-    elif conforms_to(F, EnumLike) and not _is_optional[F]():
+    elif conforms_to(F, EnumLike) and not is_optional_type[F]():
         _write_enum_like_attr(value, writer)
     elif conforms_to(F, Writable):
         var esc = EscapingWriter(writer)
@@ -694,23 +660,12 @@ def _write_attr_inner_escaped[F: AnyType](value: F, mut writer: Some[Writer]):
 def _write_attr_binding[
     F: AnyType
 ](prefix: StaticString, value: F, mut writer: Some[Writer]):
-    comptime if _is_optional[F]():
+    comptime if is_optional_type[F]():
         comptime assert conforms_to(F, EnumLike)
-        comptime SomeTuple = TypeList[
-            Trait=AnyType, downcast[F, EnumLike]._enum_case_types
-        ]()[1]
-        comptime assert conforms_to(SomeTuple, __TupleLike)
-        comptime InnerTypes = TypeList[
-            Trait=AnyType, downcast[SomeTuple, __TupleLike].__element_types
-        ]()
-        comptime assert (
-            SomeTuple == Tuple[*InnerTypes] and InnerTypes.length == 1
-        )
-        if value._get_enum_discriminant() == 1:
-            # SAFETY: Discriminant `1` selects `Optional.some`'s payload tuple.
-            ref payload = value._unsafe_get_enum_payload[1]()
+        if optional_is_some(value):
+            ref inner = optional_some_ref(value)[]
             writer.write_string(prefix)
-            _write_attr_inner_escaped(payload[0], writer)
+            _write_attr_inner_escaped(inner, writer)
             writer.write_string(StaticString('"'))
     else:
         writer.write_string(prefix)
@@ -720,22 +675,11 @@ def _write_attr_binding[
 
 @inline(.always)
 def _write_raw_field_value[F: AnyType](value: F, mut writer: Some[Writer]):
-    comptime if _is_optional[F]():
+    comptime if is_optional_type[F]():
         comptime assert conforms_to(F, EnumLike)
-        comptime SomeTuple = TypeList[
-            Trait=AnyType, downcast[F, EnumLike]._enum_case_types
-        ]()[1]
-        comptime assert conforms_to(SomeTuple, __TupleLike)
-        comptime InnerTypes = TypeList[
-            Trait=AnyType, downcast[SomeTuple, __TupleLike].__element_types
-        ]()
-        comptime assert (
-            SomeTuple == Tuple[*InnerTypes] and InnerTypes.length == 1
-        )
-        if value._get_enum_discriminant() == 1:
-            # SAFETY: Discriminant `1` selects `Optional.some`'s payload tuple.
-            ref payload = value._unsafe_get_enum_payload[1]()
-            _write_raw_field_value(payload[0], writer)
+        if optional_is_some(value):
+            ref inner = optional_some_ref(value)[]
+            _write_raw_field_value(inner, writer)
     elif conforms_to(F, Render):
         value.render_to(writer)
     elif conforms_to(F, Writable):
@@ -758,30 +702,11 @@ def _type_emits_li[Item: AnyType]() -> Bool:
         return False
 
 
-struct _ReflectDictVisitor[W: Writer, origin: MutOrigin](_DictVisitor):
-    """Zero-copy dictionary visitor rendering `<dt>key</dt><dd>value</dd>` entries.
-    """
-
-    var _writer: MutPointer[Self.W, Self.origin]
-
-    @inline(.always)
-    def __init__(out self, ref[Self.origin] writer: Self.W):
-        self._writer = Pointer(to=writer)
-
-    @inline(.always)
-    def visit_entry[K: AnyType, V: AnyType](mut self, key: K, value: V):
-        self._writer[].write_string(StaticString("<dt>"))
-        _render_any_reflect_value(key, self._writer[])
-        self._writer[].write_string(StaticString("</dt><dd>"))
-        _render_any_reflect_value(value, self._writer[])
-        self._writer[].write_string(StaticString("</dd>"))
-
-
 @inline(.always)
 def _render_enum_like_value[F: EnumLike](value: F, mut writer: Some[Writer]):
     """Render any `enum` (clean wire/case name) or `union` (active case payload).
     """
-    comptime if (F == LinkTarget or F == EncType) and conforms_to(F, Writable):
+    comptime if conforms_to(F, _WireWritable):
         var esc = EscapingWriter(writer)
         value.write_to(esc)
         return
@@ -818,32 +743,31 @@ def _render_any_reflect_value[
 ](value: F, mut writer: Some[Writer]):
     comptime if conforms_to(F, Render):
         value.render_to(writer)
-    elif _is_optional[F]():
+    elif is_optional_type[F]():
         comptime assert conforms_to(F, EnumLike)
-        comptime SomeTuple = TypeList[
-            Trait=AnyType, downcast[F, EnumLike]._enum_case_types
-        ]()[1]
-        comptime assert conforms_to(SomeTuple, __TupleLike)
-        comptime InnerTypes = TypeList[
-            Trait=AnyType, downcast[SomeTuple, __TupleLike].__element_types
-        ]()
-        comptime assert (
-            SomeTuple == Tuple[*InnerTypes] and InnerTypes.length == 1
-        )
-        if value._get_enum_discriminant() == 1:
-            # SAFETY: Discriminant `1` selects `Optional.some`'s payload tuple.
-            ref payload = value._unsafe_get_enum_payload[1]()
+        if optional_is_some(value):
+            ref inner = optional_some_ref(value)[]
             _render_any_reflect_value[
                 inside_list_tag=inside_list_tag,
                 inside_dl_tag=inside_dl_tag,
                 bare_items=bare_items,
-            ](payload[0], writer)
-    elif conforms_to(F, _DictVisit):
+            ](inner, writer)
+    elif conforms_to(F, _DictVisit) and conforms_to(F, Iterable):
+        comptime DictT = downcast[F, Iterable]
+        comptime K = DictKeyType[DictT]
+        comptime V = DictValType[DictT]
         comptime wrap_dl = not inside_dl_tag and not bare_items
         comptime if wrap_dl:
             writer.write_string(StaticString("<dl>"))
-        var vis = _ReflectDictVisitor(writer)
-        value._visit_entries(vis)
+
+        def _on_entry(key: K, val: V) {mut writer}:
+            writer.write_string(StaticString("<dt>"))
+            _render_any_reflect_value(key, writer)
+            writer.write_string(StaticString("</dt><dd>"))
+            _render_any_reflect_value(val, writer)
+            writer.write_string(StaticString("</dd>"))
+
+        value._visit_entries[K, V](_on_entry)
         comptime if wrap_dl:
             writer.write_string(StaticString("</dl>"))
     elif conforms_to(F, _RefVisit) and conforms_to(F, Iterable):
@@ -907,24 +831,13 @@ def _render_any_reflect_value[
 def _format_field_value_unwrapped[
     ParentT: AnyType, idx: Int, F: AnyType
 ](value: F, mut writer: Some[Writer]):
-    """Unwrap `Optional` via `EnumLike` before invoking a `Fmt[FieldFormatter]` hook.
+    """Unwrap `Optional` via `_compat` before invoking a `Fmt[FieldFormatter]` hook.
     """
-    comptime if _is_optional[F]():
+    comptime if is_optional_type[F]():
         comptime assert conforms_to(F, EnumLike)
-        comptime SomeTuple = TypeList[
-            Trait=AnyType, downcast[F, EnumLike]._enum_case_types
-        ]()[1]
-        comptime assert conforms_to(SomeTuple, __TupleLike)
-        comptime InnerTypes = TypeList[
-            Trait=AnyType, downcast[SomeTuple, __TupleLike].__element_types
-        ]()
-        comptime assert (
-            SomeTuple == Tuple[*InnerTypes] and InnerTypes.length == 1
-        )
-        if value._get_enum_discriminant() == 1:
-            # SAFETY: Discriminant `1` selects `Optional.some`'s payload tuple.
-            ref payload = value._unsafe_get_enum_payload[1]()
-            _format_field_value_unwrapped[ParentT, idx](payload[0], writer)
+        if optional_is_some(value):
+            ref inner = optional_some_ref(value)[]
+            _format_field_value_unwrapped[ParentT, idx](inner, writer)
     else:
         field_format_value[ParentT, idx](value, writer)
 
@@ -991,9 +904,9 @@ def _emit_void_field[
                 writer.write_string(def_html)
                 writer.write_string(StaticString('">'))
                 return
-        comptime if _is_optional[F]():
+        comptime if is_optional_type[F]():
             comptime assert conforms_to(F, EnumLike)
-            if fld._get_enum_discriminant() == 1:
+            if optional_is_some(fld):
                 writer.write_string(vprefix)
                 _emit_bound_value_attr[T, idx](fld, writer)
                 writer.write_string(StaticString(">"))
@@ -1025,24 +938,13 @@ def _emit_prefixed_attr[
     T: AnyType, idx: Int, F: AnyType
 ](prefix: StaticString, fld: F, mut writer: Some[Writer]):
     comptime if field_has_fmt[T, idx]():
-        comptime if _is_optional[F]():
+        comptime if is_optional_type[F]():
             comptime assert conforms_to(F, EnumLike)
-            comptime SomeTuple = TypeList[
-                Trait=AnyType, downcast[F, EnumLike]._enum_case_types
-            ]()[1]
-            comptime assert conforms_to(SomeTuple, __TupleLike)
-            comptime InnerTypes = TypeList[
-                Trait=AnyType, downcast[SomeTuple, __TupleLike].__element_types
-            ]()
-            comptime assert (
-                SomeTuple == Tuple[*InnerTypes] and InnerTypes.length == 1
-            )
-            if fld._get_enum_discriminant() == 1:
-                # SAFETY: Discriminant `1` selects `Optional.some`'s payload.
-                ref payload = fld._unsafe_get_enum_payload[1]()
+            if optional_is_some(fld):
+                ref inner = optional_some_ref(fld)[]
                 writer.write_string(prefix)
                 var esc = EscapingWriter(writer)
-                _format_field_value_unwrapped[T, idx](payload[0], esc)
+                _format_field_value_unwrapped[T, idx](inner, esc)
                 writer.write_string(StaticString('"'))
         else:
             writer.write_string(prefix)
@@ -1058,8 +960,8 @@ def _emit_one_parent_attr[
     T: AnyType, idx: Int, F: AnyType
 ](fld: F, mut writer: Some[Writer]):
     comptime if field_skip_if_none[T, idx]():
-        comptime assert conforms_to(F, EnumLike) and _is_optional[F]()
-        if fld._get_enum_discriminant() == 0:
+        comptime assert conforms_to(F, EnumLike) and is_optional_type[F]()
+        if not optional_is_some(fld):
             return
     comptime if field_skip_if_empty[T, idx]():
         if _is_value_empty(fld):
@@ -1083,30 +985,20 @@ def _emit_dynamic_class_value[
     """Append a dynamic `Attr[.class_]()` value into an open `class="..."` attribute.
     """
     comptime if field_skip_if_none[T, idx]():
-        comptime assert conforms_to(F, EnumLike) and _is_optional[F]()
-        if fld._get_enum_discriminant() == 0:
+        comptime assert conforms_to(F, EnumLike) and is_optional_type[F]()
+        if not optional_is_some(fld):
             return
     comptime if field_skip_if_empty[T, idx]():
         if _is_value_empty(fld):
             return
 
-    comptime if _is_optional[F]():
+    comptime if is_optional_type[F]():
         comptime assert conforms_to(F, EnumLike)
-        if fld._get_enum_discriminant() == 0:
+        if not optional_is_some(fld):
             return
-        comptime SomeTuple = TypeList[
-            Trait=AnyType, downcast[F, EnumLike]._enum_case_types
-        ]()[1]
-        comptime assert conforms_to(SomeTuple, __TupleLike)
-        comptime InnerTypes = TypeList[
-            Trait=AnyType, downcast[SomeTuple, __TupleLike].__element_types
-        ]()
-        comptime assert (
-            SomeTuple == Tuple[*InnerTypes] and InnerTypes.length == 1
-        )
-        # SAFETY: Discriminant is non-zero (`1`), so `Optional.some` is active.
-        ref inner = fld._unsafe_get_enum_payload[1]()[0]
-        comptime if _is_direct_emptiable[InnerTypes[0]]():
+        comptime InnerT = OptionalInner[downcast[F, EnumLike]]
+        ref inner = optional_some_ref(fld)[]
+        comptime if _is_direct_emptiable[InnerT]():
             if _is_direct_value_empty(inner):
                 return
         if has_class:
@@ -1185,12 +1077,18 @@ def _emit_merged_class_and_hoisted[
     comptime static_cls = _collect_static_classes[T]()
     comptime has_dyn_cls = _has_dynamic_class_field[T]()
 
-    comptime if has_dyn_cls and static_cls.byte_length() > 0:
-        comptime cls_prefix = get_static_string[' class="', static_cls]()
-        writer.write_string(cls_prefix)
-        var has_class = True
-        _emit_dynamic_class_fields(this, has_class, writer)
-        writer.write_string(StaticString('"'))
+    comptime if has_dyn_cls:
+        comptime if static_cls.byte_length() > 0:
+            comptime cls_prefix = get_static_string[' class="', static_cls]()
+            writer.write_string(cls_prefix)
+            var has_class = True
+            _emit_dynamic_class_fields(this, has_class, writer)
+            writer.write_string(StaticString('"'))
+        else:
+            var has_class = False
+            _emit_dynamic_class_fields(this, has_class, writer)
+            if has_class:
+                writer.write_string(StaticString('"'))
         _emit_hoisted_parent_attrs[T, skip_dynamic_class=True](this, writer)
     else:
         _emit_hoisted_parent_attrs[T, skip_dynamic_class=False](this, writer)
@@ -1253,12 +1151,12 @@ def _reflect_render_body_fields[
                 var should_skip = False
                 comptime if field_skip_if_none[T, i]():
                     comptime assert (
-                        conforms_to(F, EnumLike) and _is_optional[F]()
+                        conforms_to(F, EnumLike) and is_optional_type[F]()
                     ), String(
                         t"SkipIfNone() on field '{names[i]}' requires Optional,"
                         t" got '{reflect[F].name()}'."
                     )
-                    if fld._get_enum_discriminant() == 0:
+                    if not optional_is_some(fld):
                         should_skip = True
                 comptime if field_skip_if_empty[T, i]():
                     if not should_skip and _is_value_empty(fld):
@@ -1342,9 +1240,9 @@ def _reflect_render_table_cells[T: AnyType](row: T, mut writer: Some[Writer]):
                 var should_skip = False
                 comptime if field_skip_if_none[T, i]():
                     comptime assert (
-                        conforms_to(F, EnumLike) and _is_optional[F]()
+                        conforms_to(F, EnumLike) and is_optional_type[F]()
                     )
-                    if fld._get_enum_discriminant() == 0:
+                    if not optional_is_some(fld):
                         should_skip = True
                 comptime if field_skip_if_empty[T, i]():
                     if not should_skip and _is_value_empty(fld):

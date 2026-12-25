@@ -278,5 +278,31 @@ def test_unions() raises:
     assert_true(is_href)
 
 
+def test_wire_writable_and_c1_controls() raises:
+    assert_equal(String(ContainerTag.var_), "var")
+    assert_equal(String(ContainerTag.del_), "del")
+    assert_equal(String(ContainerTag.h2), "h2")
+    assert_equal(String(VoidTag.br), "br")
+    assert_equal(String(VoidTag.img), "img")
+    assert_equal(String(Doctype.html5), "<!DOCTYPE html>")
+    assert_equal(String(BoolAttr.async_), "async")
+    assert_equal(String(BoolAttr.disabled), "disabled")
+    assert_equal(String(ValueAttr.class_), "class")
+    assert_equal(String(ValueAttr.access_key), "accesskey")
+    assert_equal(String(ValueAttr.aria_label), "aria-label")
+
+    # UTF-8 C1 control bytes (0xC2 0x80..0x9F) rejected
+    assert_false(is_valid_attr_name("a\u0080b"))
+    assert_false(is_valid_attr_name("a\u0085b"))
+    assert_false(is_valid_attr_name("a\u009Fb"))
+    assert_false(is_valid_class_list("card\u0080x"))
+    assert_false(is_valid_class_list("card\u0085x"))
+    assert_false(is_valid_class_list("card\u009Fx"))
+
+    # Valid non-control multi-byte UTF-8 remains allowed
+    assert_true(is_valid_class_list("café 日本語"))
+    assert_true(is_valid_attr_name("data-café"))
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

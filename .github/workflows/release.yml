@@ -1,0 +1,184 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+*"
+  workflow_dispatch:
+    inputs:
+      publish_mojo_forge:
+        description: "Build and publish conda packages to prefix.dev/mojo-forge"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify-version:
+    name: Verify version metadata
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check version consistency
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import tomllib
+          from pathlib import Path
+
+          pixi = tomllib.loads(Path("pixi.toml").read_text(encoding="utf-8"))
+          recipe_text = Path("conda.recipe/recipe.yaml").read_text(encoding="utf-8")
+          m = re.search(r'^\s*version:\s*"([^"]+)"', recipe_text, re.MULTILINE)
+          if not m:
+              raise SystemExit("Could not parse version from conda.recipe/recipe.yaml")
+          versions = {
+              "pixi.workspace.version": pixi["workspace"]["version"],
+              "pixi.package.version": pixi["package"]["version"],
+              "conda.recipe.version": m.group(1),
+          }
+          if len(set(versions.values())) != 1:
+              raise SystemExit(
+                  f"Version mismatch across pixi.toml and conda.recipe: {versions}"
+              )
+
+          ref = os.environ.get("GITHUB_REF", "")
+          if ref.startswith("refs/tags/v"):
+              tag = os.environ["GITHUB_REF_NAME"]
+              expected = tag.removeprefix("v")
+              mismatches = {k: v for k, v in versions.items() if v != expected}
+              if mismatches:
+                  raise SystemExit(
+                      f"Tag {tag!r} (expected {expected!r}) does not match manifests: {mismatches}"
+                  )
+              print(f"All versions match tag {tag}: {expected}")
+          else:
+              print(f"All manifest versions match: {versions['pixi.workspace.version']}")
+          PY
+
+  build-conda:
+    name: Build conda (${{ matrix.label }})
+    needs: [verify-version]
+    if: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_mojo_forge && github.ref == 'refs/heads/main') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macOS ARM64
+            os: macos-15
+          - label: Linux x86_64
+            os: ubuntu-24.04
+          - label: Linux ARM64
+            os: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          pixi-version: latest
+          run-install: false
+          cache: false
+
+      - name: Build & test moud conda package
+        run: |
+          pixi exec rattler-build build \
+            --recipe conda.recipe/recipe.yaml \
+            -c https://conda.modular.com/max \
+            -c conda-forge \
+            --output-dir "$RUNNER_TEMP/dist-conda"
+
+      - name: Upload conda artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: conda-moud-${{ matrix.os }}
+          path: ${{ runner.temp }}/dist-conda/**/*.conda
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-mojo-forge:
+    name: Publish to prefix.dev (mojo-forge)
+    needs: [build-conda]
+    if: ${{ always() && !cancelled() && needs.build-conda.result == 'success' && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_mojo_forge && github.ref == 'refs/heads/main')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          pixi-version: latest
+          run-install: false
+          cache: false
+
+      - name: Download conda artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: conda-moud-*
+          path: dist-conda
+
+      - name: Upload packages to prefix.dev/mojo-forge
+        run: |
+          set -euo pipefail
+          mapfile -t packages < <(find dist-conda -type f -name '*.conda' | sort)
+          printf 'Found %d package(s):\n' "${#packages[@]}"
+          printf '  %s\n' "${packages[@]}"
+          if [ "${#packages[@]}" -ne 3 ]; then
+            echo "Expected 3 .conda packages, found ${#packages[@]}" >&2
+            exit 1
+          fi
+          pixi exec rattler-build upload prefix \
+            --channel mojo-forge \
+            --skip-existing \
+            --generate-attestation \
+            "${packages[@]}"
+
+  github-release:
+    name: Create GitHub Release
+    needs: [build-conda, publish-mojo-forge]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: conda-moud-*
+          path: dist-conda
+          merge-multiple: true
+
+      - name: Generate SHA256 checksums
+        run: |
+          mkdir -p dist
+          find dist-conda -type f -name '*.conda' -exec cp {} dist/ \;
+          (cd dist && sha256sum *.conda > SHA256SUMS.txt)
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/*.conda
+
+      - name: Detect pre-release tag
+        id: tag_info
+        run: |
+          if [[ "$GITHUB_REF_NAME" =~ (a|b|rc|dev)[0-9]*$ || "$GITHUB_REF_NAME" == *-* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          prerelease: ${{ steps.tag_info.outputs.prerelease == 'true' }}
+          files: |
+            dist/*.conda
+            dist/SHA256SUMS.txt

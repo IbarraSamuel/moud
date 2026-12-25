@@ -5,7 +5,7 @@ from std.collections.string.string_span import get_static_string
 from std.reflection import reflect
 
 from ..core.escape import RawTextWriter
-from ..core.render import Render, write_html_value, write_raw_text_value
+from ..core.render import Render, _write_raw_text_inner, write_html_value
 from ..dom.attr import AttrPack, HtmlAttr, NoAttrs
 from ..vocab.names import is_valid_custom_tag, is_valid_html_comment
 from ..vocab.tags import ContainerTag, Doctype, SvgTag, VoidTag
@@ -104,6 +104,41 @@ struct CustomTagScope[name: StaticString, W: Writer, origin: MutOrigin](
         self._writer[].write_string(get_static_string["</", Self.name, ">"]())
 
 
+struct SvgTagScope[tag: SvgTag, W: Writer, origin: MutOrigin](
+    not Deinitable else "SvgTagScope must be used inside a `with` block",
+    Movable,
+):
+    """Linear move-only RAII context manager for an inline SVG container element.
+    """
+
+    var _writer: MutPointer[Self.W, Self.origin]
+
+    def __init__[
+        A: AttrPack
+    ](out self, writer: MutPointer[Self.W, Self.origin], attrs: A):
+        comptime open_prefix = get_static_string[
+            "<", SvgTag.wire_name[Self.tag](), A.folded_static_html
+        ]()
+        comptime open_complete = get_static_string[open_prefix, ">"]()
+        self._writer = writer
+        comptime if not A.has_dynamic:
+            self._writer[].write_string(open_complete)
+        else:
+            self._writer[].write_string(open_prefix)
+            attrs.write_dynamic_attrs(self._writer[])
+            self._writer[].write_string(StaticString(">"))
+
+    @inline(.always)
+    def __enter__(
+        mut self,
+    ) -> HtmlStream[Self.W, Self.origin] __accesses(none Self.origin):
+        return HtmlStream[Self.W, Self.origin](self._writer)
+
+    @inline(.always)
+    def __exit__(deinit self):
+        self._writer[].write_string(SvgTag.close_tag[Self.tag]())
+
+
 struct HtmlStream[W: Writer, origin: MutOrigin](Movable):
     """Imperative, zero-allocation streaming HTML cursor over any `Writer`."""
 
@@ -186,7 +221,7 @@ struct HtmlStream[W: Writer, origin: MutOrigin](Movable):
                 comptime if not (
                     conforms_to(Cs[i], HtmlAttr) or conforms_to(Cs[i], AttrPack)
                 ):
-                    write_raw_text_value[tag](children[i], raw_w)
+                    _write_raw_text_inner(children[i], raw_w)
             raw_w.flush()
         else:
             comptime for i in range(Cs.length):
@@ -326,6 +361,22 @@ struct HtmlStream[W: Writer, origin: MutOrigin](Movable):
         """Open a scoped Web Component tag with attributes closed on exit."""
         return CustomTagScope[name, Self.W, Self.origin](self._writer, attrs)
 
+    @inline(.always)
+    def svg_open[
+        tag: SvgTag
+    ](mut self) -> SvgTagScope[tag, Self.W, Self.origin]:
+        """Open a scoped inline SVG tag closed automatically when `with` exits.
+        """
+        return SvgTagScope[tag, Self.W, Self.origin](self._writer, NoAttrs())
+
+    @inline(.always)
+    def svg_open[
+        A: AttrPack, //, tag: SvgTag
+    ](mut self, attrs: A) -> SvgTagScope[tag, Self.W, Self.origin]:
+        """Open a scoped inline SVG tag with attributes closed automatically on exit.
+        """
+        return SvgTagScope[tag, Self.W, Self.origin](self._writer, attrs)
+
 
 def html_stream[
     W: Writer, origin: MutOrigin
@@ -398,6 +449,8 @@ struct StreamNode[F: def(mut AnyStream) -> None](
     """Embed an imperative Layer 2b `HtmlStream` closure inside a Layer 2 DOM tree.
     """
 
+    comptime static_size_hint: Int = 0
+
     var _fn: Self.F
 
     def __init__(out self, var f: Self.F):
@@ -433,6 +486,8 @@ struct EachStream[
     """Opt-in zero-heap loop combinator passing each borrowed item + `AnyStream`
     to a closure (no return type annotation or item copies required).
     """
+
+    comptime static_size_hint: Int = 0
 
     var items: ImmSpan[Self.T, Self.origin]
     var _fn: Self.F
@@ -471,4 +526,13 @@ def each_stream[
 ]:
     """Stream each item in `items` (borrowing `List`) via a `(item, mut s: AnyStream)` closure.
     """
+    return EachStream[T, F, type_of(Span(items)).origin](Span(items), f^)
+
+
+def each_stream[
+    T: AnyType, N: Int, F: def(T, mut AnyStream) -> None, origin: ImmOrigin
+](ref[origin] items: Array[T, N], var f: F) -> EachStream[
+    T, F, type_of(Span(items)).origin
+]:
+    """Stream each item in `Array` via a `(item, mut s: AnyStream)` closure."""
     return EachStream[T, F, type_of(Span(items)).origin](Span(items), f^)

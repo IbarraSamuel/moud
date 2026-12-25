@@ -1,9 +1,16 @@
 """Pure-comptime HTML5 wire-name derivation, lookup, and WHATWG spec validators."""
 
-from std.builtin._enum import EnumLike, __Enum
-from std.builtin.variadics import ParameterList
 from std.collections.string import Codepoint
 from std.collections.string.string_span import get_static_string
+
+from .._compat import EnumLike, ParameterList, __Enum
+
+
+trait _WireWritable(Writable):
+    """Internal marker for Layer 0 HTML5/SVG enums with custom wire-name `write_to`.
+    """
+
+    pass
 
 
 @inline(.always)
@@ -211,6 +218,10 @@ def is_valid_attr_name(name: StaticString) -> Bool:
         var b = bytes[i]
         if b <= Byte(0x20) or b == Byte(0x7F):
             return False
+        if b == Byte(0xC2) and i + 1 < n:
+            var nb = bytes[i + 1]
+            if Byte(0x80) <= nb <= Byte(0x9F):
+                return False
         if (
             b == Byte(ord('"'))
             or b == Byte(ord("'"))
@@ -224,7 +235,7 @@ def is_valid_attr_name(name: StaticString) -> Bool:
 
 
 def is_valid_class_list(classes: StaticString) -> Bool:
-    """Validate a static CSS class list (non-empty, non-whitespace, no C0/DEL control chars).
+    """Validate a static CSS class list (non-empty, non-whitespace, no C0/C1/DEL control chars).
 
     Allows modern CSS/Tailwind arbitrary syntax (e.g. `[&>svg]:w-4`,
     `before:content-['*']`); callers must HTML-escape attribute values via
@@ -240,6 +251,10 @@ def is_valid_class_list(classes: StaticString) -> Bool:
         var b = bytes[i]
         if b < Byte(0x20) or b == Byte(0x7F):
             return False
+        if b == Byte(0xC2) and i + 1 < n:
+            var nb = bytes[i + 1]
+            if Byte(0x80) <= nb <= Byte(0x9F):
+                return False
         if b != Byte(ord(" ")):
             has_non_space = True
     return has_non_space

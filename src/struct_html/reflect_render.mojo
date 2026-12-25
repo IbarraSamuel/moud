@@ -137,3 +137,17 @@ def table_of[
     """Create a zero-cost `Render` HTML table from a slice (or `List`) of structs.
     """
     return TableView[T, origin, cls, id](rows)
+
+
+def table_of[
+    T: AnyType,
+    N: Int,
+    origin: ImmOrigin,
+    //,
+    cls: StaticString = "",
+    id: StaticString = "",
+](ref[origin] rows: Array[T, N]) -> TableView[
+    T, type_of(Span(rows)).origin, cls, id
+]:
+    """Create a zero-cost `Render` HTML table from an `Array` of structs."""
+    return TableView[T, type_of(Span(rows)).origin, cls, id](Span(rows))

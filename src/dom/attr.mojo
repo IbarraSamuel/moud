@@ -1,10 +1,15 @@
 """Typed static & dynamic HTML/SVG attributes with compile-time folding and duplicate detection."""
 
-from std.builtin._enum import EnumLike, __TupleLike
-from std.builtin.rebind import downcast
-from std.builtin.variadics import TypeList
 from std.collections.string.string_span import get_static_string
 from std.reflection import reflect
+
+from .._compat import (
+    EnumLike,
+    downcast,
+    is_optional_type,
+    optional_is_some,
+    optional_some_ref,
+)
 
 from ..core.escape import EscapingWriter, comptime_escape_html
 from ..vocab.attrs import (
@@ -426,6 +431,43 @@ struct DynSvgAttr[key: SvgAttr, V: Writable & Movable & Deinitable](
         self.write_dynamic(writer)
 
 
+struct OptSvgAttr[key: SvgAttr, V: Writable & Movable & Deinitable](
+    Copyable where conforms_to(V, Copyable),
+    Deinitable,
+    HtmlAttr,
+    Movable,
+):
+    """Optional runtime SVG attribute: omitted cleanly when `None`."""
+
+    comptime is_static = False
+    comptime key_wire_name = SvgAttr.wire_name[Self.key]()
+    comptime static_html = StaticString("")
+    comptime folded_static_html = StaticString("")
+    comptime has_dynamic = True
+    comptime key_count = 1
+
+    var value: Optional[Self.V]
+
+    def __init__(out self, var value: Optional[Self.V]):
+        self.value = value^
+
+    @staticmethod
+    def key_at[idx: Int]() -> StaticString:
+        return Self.key_wire_name
+
+    @inline(.always)
+    def write_dynamic(self, mut writer: Some[Writer]):
+        if case .some(ref v) = self.value:
+            writer.write_string(SvgAttr.attr_prefix[Self.key]())
+            var esc = EscapingWriter(writer)
+            v.write_to(esc)
+            writer.write_string(StaticString('"'))
+
+    @inline(.always)
+    def write_dynamic_attrs(self, mut writer: Some[Writer]):
+        self.write_dynamic(writer)
+
+
 # ===-----------------------------------------------------------------------===#
 # Zero-allocation dynamic & conditional CSS class list (`classes` / `cls_if`)
 # ===-----------------------------------------------------------------------===#
@@ -442,24 +484,10 @@ def _write_class_token[
 ](value: T, mut started: Bool, mut writer: Some[Writer]):
     comptime if conforms_to(T, _ClassPart):
         value._write_class_part(started, writer)
-    elif conforms_to(T, EnumLike) and (
-        reflect[T].base_name() == "Optional"
-        or reflect[T].base_name() == "OptionalReg"
-    ):
-        comptime SomeTuple = TypeList[
-            Trait=AnyType, downcast[T, EnumLike]._enum_case_types
-        ]()[1]
-        comptime assert conforms_to(SomeTuple, __TupleLike)
-        comptime InnerTypes = TypeList[
-            Trait=AnyType, downcast[SomeTuple, __TupleLike].__element_types
-        ]()
-        comptime assert (
-            SomeTuple == Tuple[*InnerTypes] and InnerTypes.length == 1
-        )
-        if value._get_enum_discriminant() == 1:
-            # SAFETY: Discriminant `1` selects `Optional.some`'s payload tuple.
-            ref payload = value._unsafe_get_enum_payload[1]()
-            _write_class_token(payload[0], started, writer)
+    elif conforms_to(T, EnumLike) and is_optional_type[T]():
+        if optional_is_some(value):
+            ref inner = optional_some_ref(value)[]
+            _write_class_token(inner, started, writer)
     elif T == String:
         ref s = rebind[String](value)
         if s.byte_length() > 0:
@@ -797,6 +825,48 @@ def opt_data[
     return OptCustomAttr[get_static_string["data-", suffix](), V](value^)
 
 
+def opt_data[
+    suffix: StaticString
+](value: NoneType) -> OptCustomAttr[
+    get_static_string["data-", suffix](), StaticString
+]:
+    """Convenience overload allowing `opt_data["id"](None)` without type hint.
+    """
+    comptime assert is_valid_attr_name(suffix), String(
+        t"Invalid data-* attribute suffix '{suffix}'."
+    )
+    return OptCustomAttr[get_static_string["data-", suffix](), StaticString](
+        None
+    )
+
+
+def opt_aria[
+    suffix: StaticString, V: Writable & Movable & Deinitable
+](var value: Optional[V]) -> OptCustomAttr[
+    get_static_string["aria-", suffix](), V
+]:
+    """Optional `aria-*` attribute: omitted cleanly when `value` is `None`."""
+    comptime assert is_valid_attr_name(suffix), String(
+        t"Invalid aria-* attribute suffix '{suffix}'."
+    )
+    return OptCustomAttr[get_static_string["aria-", suffix](), V](value^)
+
+
+def opt_aria[
+    suffix: StaticString
+](value: NoneType) -> OptCustomAttr[
+    get_static_string["aria-", suffix](), StaticString
+]:
+    """Convenience overload allowing `opt_aria["label"](None)` without type hint.
+    """
+    comptime assert is_valid_attr_name(suffix), String(
+        t"Invalid aria-* attribute suffix '{suffix}'."
+    )
+    return OptCustomAttr[get_static_string["aria-", suffix](), StaticString](
+        None
+    )
+
+
 def opt_hx[
     suffix: StaticString, V: Writable & Movable & Deinitable
 ](var value: Optional[V]) -> OptCustomAttr[
@@ -809,6 +879,18 @@ def opt_hx[
     return OptCustomAttr[get_static_string["hx-", suffix](), V](value^)
 
 
+def opt_hx[
+    suffix: StaticString
+](value: NoneType) -> OptCustomAttr[
+    get_static_string["hx-", suffix](), StaticString
+]:
+    """Convenience overload allowing `opt_hx["get"](None)` without type hint."""
+    comptime assert is_valid_attr_name(suffix), String(
+        t"Invalid hx-* attribute suffix '{suffix}'."
+    )
+    return OptCustomAttr[get_static_string["hx-", suffix](), StaticString](None)
+
+
 def opt_custom_attr[
     name: StaticString, V: Writable & Movable & Deinitable
 ](var value: Optional[V]) -> OptCustomAttr[name, V]:
@@ -817,6 +899,17 @@ def opt_custom_attr[
         t"Invalid HTML attribute name '{name}'."
     )
     return OptCustomAttr[name, V](value^)
+
+
+def opt_custom_attr[
+    name: StaticString
+](value: NoneType) -> OptCustomAttr[name, StaticString]:
+    """Convenience overload allowing `opt_custom_attr["x-foo"](None)` without type hint.
+    """
+    comptime assert is_valid_attr_name(name), String(
+        t"Invalid HTML attribute name '{name}'."
+    )
+    return OptCustomAttr[name, StaticString](None)
 
 
 # SVG attribute helpers
@@ -837,6 +930,21 @@ def svg_attr[
 ](var value: V) -> DynSvgAttr[key, V]:
     """Dynamic SVG attribute with IDE-checked `SvgAttr` key."""
     return DynSvgAttr[key, V](value^)
+
+
+def opt_svg_attr[
+    key: SvgAttr, V: Writable & Movable & Deinitable
+](var value: Optional[V]) -> OptSvgAttr[key, V]:
+    """Optional SVG attribute: omitted cleanly when `value` is `None`."""
+    return OptSvgAttr[key, V](value^)
+
+
+def opt_svg_attr[
+    key: SvgAttr
+](value: NoneType) -> OptSvgAttr[key, StaticString]:
+    """Convenience overload allowing `opt_svg_attr[.fill](None)` without type hint.
+    """
+    return OptSvgAttr[key, StaticString](None)
 
 
 # ===-----------------------------------------------------------------------===#

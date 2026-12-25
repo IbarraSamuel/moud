@@ -28,15 +28,55 @@ Compile-time-first, zero-cost HTML & struct-to-HTML library for Mojo, inspired b
 
 ```text
 src/
+├── _compat/      Isolated private Mojo compiler/stdlib hooks & Optional/Dict reflection helpers (audited by test-compat-audit)
 ├── vocab/        Layer 0 — Closed HTML5 & SVG enum vocabularies + WHATWG validators
-├── core/         Layer 1 — Render trait, SIMD EscapingWriter, WHATWG RawTextWriter, Borrow, Markup, Either, Fragment, zero-copy _RefVisit
-├── dom/          Layer 2 — Zero-cost typed Element, VoidElement, SvgElement, single-attr shorthand, classes/cls_if, when_some/either_lazy/each_el
-├── stream/       Layer 2b — Linear `not Deinitable` RAII `with`-block HtmlStream + opt-in AnyStream bridge (`stream_node`/`each_stream`)
-├── template/     Layer 3 — Strict comptime Maud DSL compiler (`Template[T, dsl]`, `Template.view`, `@match`, nested `@for`, `html[dsl](...)`)
+├── core/         Layer 1 — Render trait, SIMD EscapingWriter, WHATWG RawTextWriter, Borrow, Markup, Either, Fragment, zero-copy _RefVisit/_DictVisit
+├── dom/          Layer 2 — Zero-cost typed Element, VoidElement, SvgElement, single-attr shorthand, classes/cls_if, opt_aria/opt_svg_attr, when_some/either_lazy/each_el
+├── stream/       Layer 2b — Linear `not Deinitable` RAII `with`-block HtmlStream (`TagScope`, `CustomTagScope`, `SvgTagScope`) + opt-in AnyStream bridge (`stream_node`/`each_stream`)
+├── template/     Layer 3 — Strict comptime Maud DSL compiler (`Template[T, dsl]`, `Template.view`, `@match`, nested `@for`, `raw_text_block`, `html[dsl](...)`)
 └── struct_html/  Layer 4 — reflect[T] + `@__annotation` (`Html`/`Field`/`Text`/`Fmt`/...) struct-to-HTML engine & `table_of(...)`
 ```
 
 All layers share **Layer 0** as the single source of truth via `EnumLike._enum_case_names`: tag and attribute wire names (`class_` → `"class"`, `var_` → `"var"`, `aria_label` → `"aria-label"`, `SvgAttr.view_box` → `"viewBox"`, `LinkTarget.blank` → `"_blank"`) and DSL reverse lookups derive directly from the same `enum` definitions and cannot drift.
+
+---
+
+## Installation
+
+`moud` is published as a pure-Mojo precompiled `.mojoc` package (zero Python runtime dependencies) targeting **Mojo `1.3.0`**.
+
+### Pixi (`prefix.dev/mojo-forge`)
+
+```toml
+[workspace]
+channels = ["https://conda.modular.com/max/", "https://prefix.dev/mojo-forge", "conda-forge"]
+platforms = ["osx-arm64", "linux-64", "linux-aarch64"]
+
+[dependencies]
+mojo = "==1.3.0"
+moud = "==1.3.0"
+```
+
+### Pixi (Git or Local Path Dependency)
+
+```toml
+[workspace]
+preview = ["pixi-build"]
+
+[dependencies]
+mojo = "==1.3.0"
+moud = { git = "https://github.com/IbarraSamuel/moud.git", tag = "v1.3.0" }
+# Or for local development:
+# moud = { path = "../moud" }
+```
+
+### Manual Precompilation
+
+```bash
+mkdir -p package
+mojo precompile --Werror src/ -o package/moud.mojoc
+mojo run --Werror -I package examples/demo.mojo
+```
 
 ---
 
@@ -48,25 +88,20 @@ All layers share **Layer 0** as the single source of truth via `EnumLike._enum_c
 git clone git@github.com:IbarraSamuel/moud.git
 cd moud
 
-# Precompile package to package/moud.mojoc
+# Precompile package to package/moud.mojoc (--Werror)
 pixi run precompile
 
-# Run all 65 unit tests + 77 compile-fail negative tests
+# Run all 76 unit tests + 97 compile-fail negative tests
 pixi run tests
+
+# Run full verification suite (tests + alloc_spy + mojoc consumer + compat audit + examples + bench build)
+pixi run test-all
 
 # Run the end-to-end showcase demo
 pixi run demo
 
 # Run the zero-cost rendering benchmark
 pixi run bench
-```
-
-Or directly with `mojo` on your `PATH`:
-
-```bash
-mkdir -p package
-mojo precompile src/ -o package/moud.mojoc
-mojo run -I package examples/demo.mojo
 ```
 
 ---
@@ -266,8 +301,8 @@ var snippet = html[r"""
 | Compound attributes | `href=("/users/" {id} "?tab=" {tab})` | Mixes `.rodata` fragments and escaped dynamic slots in one attribute |
 | Void element & bare bools | `br;`, `input type="email" required;`, `form novalidate { ... }` | `tag` validated against `VoidTag`; `{ ... }` body is a hard compile error |
 | Static text / raw | `"Hello"`, `'world'`, `@raw "<b>ok</b>"` | Auto-escaped at comptime; adjacent literals inside `script`/`style` coalesced before `comptime_escape_raw_text` |
-| Slots & deep paths | `{}`, `{0}`, `{field}`, `{a.b.c.d}`, `@raw {slot}` | Validated against `Ts.length` or `reflect[T]`; `attr={slot}` forbids unescaped `Render`; `script`/`style` slots route through `write_raw_text_value` |
-| Conditional / optional attrs | `disabled?={flag}`, `title?={a.b}` | `BoolAttr` requires `Boolable` (`bool_attr={flag}` is a hard error!); `ValueAttr` requires `Optional` |
+| Slots & deep paths | `{}`, `{0}`, `{field}`, `{a.b.c.d}`, `@raw {slot}` | Validated against `Ts.length` or `reflect[T]`; `attr={slot}` forbids unescaped `Render`; dynamic `script`/`style` bodies wrap in `raw_text_block` so one `RawTextWriter` guards across slot boundaries |
+| Conditional / optional attrs | `disabled?={flag}`, `title?={a.b}`, `hidden?={}` | `BoolAttr` requires `Boolable` (`bool_attr={flag}` is a hard error!); `ValueAttr` requires `Optional`; positional dual attrs (`hidden`, `download`, `popover`, `crossorigin`) accept `Boolable` or `Optional` |
 | Conditionals | `@if [not] path { ... } @elif path { ... } @else { ... }` | Checks `conforms_to(FieldType, Boolable)` across root & loop paths |
 | Loops | `@for [i,] x in path { ... } @empty { ... }` | Zero-copy `_RefVisit` (`List`/`Span`/`Array`, incl. `MoveOnly`) + `Iterable` fallback; up to 4 nested loops |
 | Pattern matching | `@match path { .a { ... } .b(v) { {v} } _ { ... } }` | Exhaustive compile-time matching over `enum`, `union`, and `Optional[T]` |
@@ -326,14 +361,15 @@ print(render_to_string(form))  # Markup conforms to Writable — no .html needed
 
 - **Zero-copy borrowing & loops**:
   - `borrow(x)` borrows any non-`ImplicitlyCopyable` `Render`, `Optional`, or `Writable` struct into `el[...]`/`fragment(...)` with 0 copies.
-  - `each(items)` streams a `List`/`Span` of `Render` structs with 0 callbacks & 0 copies; `each_el[.li](cls["row"](), items)` wraps every item in `.rodata`-folded tags; `each(items, render_fn)` supports custom typed callbacks; `when_some` / `when_lazy` / `either_lazy` avoid evaluating untaken branches.
+  - `each(items)` streams a `List`/`Span`/`Array[T, N]` of `Render` structs with 0 callbacks & 0 copies; `each_el[.li](cls["row"](), items)` wraps every item in `.rodata`-folded tags (and `table_of` accepts `Array[T, N]` in Layer 4); `each(items, render_fn)` supports custom typed callbacks; `when_some` / `when_lazy` / `either_lazy` avoid evaluating untaken branches.
+  - `opt_aria`, `opt_svg_attr`, `opt_data`, `opt_hx`, and `opt_custom_attr` all support bare `None` (`NoneType`) convenience overloads.
   - Static aliases `sattr`, `sflag`, `sdata`, `shx`, `saria`, `scustom_attr`, `dir_` remain supported alongside the unified `attr`/`flag`/`data`/`hx`/`aria`/`custom_attr`/`dir` overloads.
 
 ---
 
 ### 4. Linear RAII `with`-Block Streaming (Layer 2b)
 
-For imperative control flow, `html_stream(writer)` streams directly into any `Writer` with **truly linear (`not Deinitable`)** `TagScope` / `CustomTagScope` handles: forgetting `with` is a hard Stage-1 compile error, and `__exit__(deinit self)` guarantees closing tags on normal exit, early `return`, and raised `Error`s.
+For imperative control flow, `html_stream(writer)` streams directly into any `Writer` with **truly linear (`not Deinitable`)** `TagScope` / `CustomTagScope` / `SvgTagScope` handles: forgetting `with` is a hard Stage-1 compile error, and `__exit__(deinit self)` guarantees closing tags on normal exit, early `return`, and raised `Error`s.
 
 ```mojo
 from moud import (
@@ -359,11 +395,12 @@ with doc.open[.html]() as html_el:
         with body.custom_open["my-card"](cls["elevated"]()) as card:
             card.custom_el["my-badge"](cls["pill"](), "Live")
         with body.open[.svg](svg_sattr[.view_box, "0 0 24 24"]()) as svg:
-            svg.svg_el[.path](svg_sattr[.d, "M0 0 L24 24"]())
+            with svg.svg_open[.g](svg_sattr[.fill, "none"]()) as grp:
+                grp.svg_el[.path](svg_sattr[.d, "M0 0 L24 24"]())
         body.raw("<!-- trusted raw -->")
 ```
 
-- **Opt-in DOM ↔ Stream bridge**: Embed imperative streaming closures inside a Layer 2 DOM tree via zero-heap `stream_node(def(mut s: AnyStream) {captures}: ...)` and `each_stream(items, def(item, mut s: AnyStream) {captures}: ...)` (no nested `Element[...]` return type required).
+- **Opt-in DOM ↔ Stream bridge**: Embed imperative streaming closures inside a Layer 2 DOM tree via zero-heap `stream_node(fn)` and `each_stream(items, fn)` (accepting `List`/`Span`/`Array[T, N]`, no nested `Element[...]` return type required).
 
 ---
 
@@ -372,26 +409,27 @@ with doc.open[.html]() as html_el:
 - **`EscapingWriter(out)`**: Portable SIMD scan (`simd_width_of[DType.uint8]()`) flushes clean slices directly to the inner `Writer` and escapes `&`, `<`, `>`, `"`, `'` with zero intermediate allocations.
 - **`RawTextWriter[.script](out)` / `RawTextWriter[.style](out)` & `write_raw_text_value`**: WHATWG-accurate 8-byte stack state machine escaping case-insensitive `</script` → `<\/script`, `<!--` → `<\!--`, and `</style` → `\3c /style` across arbitrary chunk splits without mangling valid JS (`a < /re/`, `a </*c*/ b`), with automatic `__deinit__` flush.
 - **`PreEscaped` / `Markup` / `raw_static` / `raw_html`**: Pre-escaped HTML emitted verbatim without double-escaping. `Markup` supports `== StringSpan`, `len(m)`, `Bool(m)`, `Writable`, and zero-copy `m^.into_string()`.
-- **`Borrow` / `Either[A, B]` / `Fragment[*Ts]` / `EmptyNode` / `CommentNode` / `Optional[T]`**: Zero-heap stack composition (`Either` is conditionally `Copyable`; bare `List`/`Array`/`Dict`/`Span` are rejected in `write_html_value` with an actionable hint instead of silently emitting debug repr).
+- **`Borrow` / `Either[A, B]` / `Fragment[*Ts]` / `EmptyNode` / `CommentNode` / `Optional[T]`**: Zero-heap stack composition (`Either` is conditionally `Copyable`; bare `List`/`Array`/`Dict`/`Span`/`Set`/`Deque` are rejected in `write_html_value` with an actionable hint instead of silently emitting debug repr).
 
 ---
 
 ## Compile-Fail Safety Matrix
 
-Verified automatically by [tests/run_compile_fail.py](tests/run_compile_fail.py) (**77/77 passing**, guarding against both silent miscompiles and compiler crashes):
+Verified automatically by [tests/run_compile_fail.py](tests/run_compile_fail.py) (**97/97 passing**, guarding against both silent miscompiles and compiler crashes):
 
 | Stage | Invalid Code | Failure Mode |
 | :--- | :--- | :--- |
 | **Stage 1 (IDE / Type-System)** | `el[.h99]("x")` / `Tag[.bogus]()` / `svg_el[.bogus]()` | Closed `enum` has no member `.h99` / `.bogus` |
 | **Stage 1 (IDE / Type-System)** | `el[.br]("x")` / `void[.div]()` / `void[.br]("child")` | Void vs container separation enforced in signature |
 | **Stage 1 (IDE / Type-System)** | `attr[.herf](...)` / `flag[.href](True)` / `input_type[.emial]()` | Closed attribute & constrained-value `enum` mismatch |
-| **Stage 1 (Linear RAII)** | `var s = doc.open[.div]()` *(missing `with`)* | `'s' abandoned without being explicitly destroyed: TagScope must be used inside a 'with' block` |
-| **Stage 2 (`comptime assert`)** | `CustomTag["nohyphen"]()` / `CustomTag["font-face"]()` | Violates WHATWG custom element rules |
+| **Stage 1 (Linear RAII)** | `var s = doc.open[.div]()` / `doc.custom_open["x"]()` / `svg.svg_open[.g]()` *(missing `with`)* | Abandoned without being destroyed: `TagScope` / `CustomTagScope` / `SvgTagScope` must be used inside a `with` block |
+| **Stage 2 (`comptime assert`)** | `CustomTag["nohyphen"]()` / `CustomTag["font-face"]()` / `custom_attr["a\u0080b"](...)` | Violates WHATWG custom element / attribute rules (incl. C1 controls) |
 | **Stage 2 (`comptime assert`)** | `attrs(cls["a"](), custom_attr["CLASS"]("b"))` / nested dupe / `el[.div](cls["a"](), id["x"]())` | Case-insensitive duplicate attribute / `"wrap multiple attributes in attrs(...)"` |
-| **Stage 2 (`comptime assert`)** | `el[.ul]([String("a")])` / `comment["a -- b"]()` | Bare collection rejected (hint `each`/`@for`) / invalid HTML5 comment |
-| **Stage 2 (`comptime assert`)** | `html["divv {}"]()` / `html['br { "x" }']()` / `button disabled={flag} {}` / `div title={markup} {}` | Strict DSL `ErrorKind` (`unknown_tag`, `void_tag_with_children`, `bool_attr_value_slot`, `unrenderable_attr_field`) with source caret |
+| **Stage 2 (`comptime assert`)** | `el[.ul]([String("a")])` / `Set` / `Deque` / `comment["a -- b"]()` | Bare collections rejected (hint `each`/`@for`) / invalid HTML5 comment |
+| **Stage 2 (`comptime assert`)** | `RawTextWriter[.div](out)` / `doc.open[.script]()` | Enforces raw-text `</script>`/`</style>` guarding |
+| **Stage 2 (`comptime assert`)** | `html["divv {}"]()` / `html['br { "x" }']()` / `button disabled={flag} {}` / `div title={markup} {}` | Strict DSL `ErrorKind` (`unknown_tag`, `void_tag_with_children`, `bool_attr_value_slot`, `unrenderable_attr_field`, `max_nesting_exceeded`, `max_scope_depth_exceeded`) with source caret |
 | **Stage 2 (`comptime assert`)** | `Template[User, "@match role { .admin {} }"]` / `{typo}` / `@if non_bool` | Non-exhaustive `@match`, unknown field, non-`Boolable` / non-`Iterable` fails build with `line:col` |
-| **Stage 2 (`comptime assert`)** | `DataAttr['x="1" onclick="x']()` / `table_of[cls="bad\n"]` / `Skip()` on struct / `Default["x"]()` on `Int` | Centralized `validate_struct_html_annotations` blocks XSS & misplaced/mistyped annotations |
+| **Stage 2 (`comptime assert`)** | `DataAttr['x="1" onclick="x']()` / `table_of[cls="bad\n"]` / `Flatten()` dup attrs / `Html(.div, layout=.semantic)` + `Layout[.table_row]()` | Centralized `validate_struct_html_annotations` blocks XSS, cross-`Flatten()` collisions & misplaced/duplicate annotations |
 
 ---
 
@@ -422,10 +460,21 @@ pixi run test-dom
 pixi run test-stream
 pixi run test-template
 pixi run test-struct-html
+pixi run test-hardening
 pixi run test-compile-fail
 
-# Run full suite
+# Run specialized verification gates
+pixi run test-alloc-spy      # 0 steady-state heap allocs via LD_PRELOAD/DYLD interposition
+pixi run test-mojoc          # Standalone consumer against isolated package/moud.mojoc (--Werror & -O3)
+pixi run test-compat-audit   # Verifies private std.builtin/std.sys._ hooks stay in src/_compat/
+pixi run test-asan           # ASan/LSan suite across all 7 Mojo test files
+pixi run test-pixi-build     # Builds .conda artifact & verifies clean consumer install
+
+# Run standard test suite (76 unit tests + 97 compile-fail)
 pixi run tests
+
+# Run full verification suite (tests + alloc_spy + mojoc + compat audit + examples + bench build)
+pixi run test-all
 ```
 
 ---

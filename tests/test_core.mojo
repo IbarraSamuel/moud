@@ -17,7 +17,6 @@ from moud import (
 )
 from moud.core import (
     _DictVisit,
-    _DictVisitor,
     _RefVisit,
     borrow,
     comment,
@@ -173,20 +172,6 @@ struct _MoveOnlyItem(Movable):
         self.val = val
 
 
-struct _TestDictVisitor(_DictVisitor):
-    var count: Int
-    var copies: Int
-
-    def __init__(out self):
-        self.count = 0
-        self.copies = 0
-
-    def visit_entry[K: AnyType, V: AnyType](mut self, key: K, value: V):
-        self.count += 1
-        comptime if V == _CopyCountNode:
-            self.copies += rebind[_CopyCountNode](value).copies
-
-
 def _write_unflushed_script(mut out: String):
     var rw = RawTextWriter[.script](out)
     rw.write_string("const re = a < /foo/.source; /* </* ok */ const x = '<")
@@ -325,10 +310,20 @@ def test_ref_visit_zero_copy_and_move_only() raises:
     var d = Dict[String, _CopyCountNode]()
     d["k1"] = _CopyCountNode(String("v1"))
     d["k2"] = _CopyCountNode(String("v2"))
-    var vd = _TestDictVisitor()
-    d._visit_entries(vd)
-    assert_equal(vd.count, 2)
-    assert_equal(vd.copies, 0)
+    var d_count = 0
+    var d_copies = 0
+
+    def count_entry(k: String, v: _CopyCountNode) {mut d_count, mut d_copies}:
+        _ = k
+        d_count += 1
+        d_copies += v.copies
+
+    d._visit_entries[String, _CopyCountNode](count_entry)
+    assert_equal(d_count, 2)
+    assert_equal(d_copies, 0)
+
+    assert_equal(PreEscaped[ImmStaticOrigin].static_size_hint, 0)
+    assert_equal(Markup.static_size_hint, 0)
 
 
 def main() raises:

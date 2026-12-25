@@ -119,5 +119,47 @@ def test_streaming_raw_text_render_comment_custom_and_svg() raises:
     )
 
 
+def _early_return_svg_helper(mut out: String, stop_early: Bool):
+    var doc = html_stream(out)
+    with doc.open[.svg](svg_sattr[.view_box, "0 0 24 24"]()) as svg:
+        with svg.svg_open[.g](svg_sattr[.fill, "none"]()) as grp:
+            grp.svg_el[.path](svg_sattr[.d, "M0 0"]())
+            if stop_early:
+                return
+            grp.svg_el[.circle](svg_sattr[.r, "4"]())
+
+
+def test_streaming_svg_open_raii() raises:
+    var out = String()
+    var doc = html_stream(out)
+    with doc.open[.svg](svg_sattr[.view_box, "0 0 24 24"]()) as svg:
+        with svg.svg_open[.defs]() as defs:
+            with defs.svg_open[.linear_gradient](attrs(id["g1"]())) as grad:
+                grad.svg_el[.stop](svg_sattr[.offset, "0%"]())
+        with svg.svg_open[.g](svg_sattr[.fill, "none"]()) as grp:
+            grp.svg_el[.path](svg_sattr[.d, "M0 0"]())
+
+    assert_equal(
+        out,
+        (
+            '<svg viewBox="0 0 24 24">'
+            '<defs><linearGradient id="g1"><stop offset="0%"></stop>'
+            "</linearGradient></defs>"
+            '<g fill="none"><path d="M0 0"></path></g>'
+            "</svg>"
+        ),
+    )
+
+    var early_out = String()
+    _early_return_svg_helper(early_out, True)
+    assert_equal(
+        early_out,
+        (
+            '<svg viewBox="0 0 24 24"><g fill="none"><path d="M0'
+            ' 0"></path></g></svg>'
+        ),
+    )
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

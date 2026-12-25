@@ -1,13 +1,20 @@
 """Zero-cost flat-block runtime unrollers for struct-bound `Template`, `BorrowedTemplate`, `BoundTemplate`, and positional `html`."""
 
-from std.builtin._enum import EnumLike, __TupleLike
-from std.builtin.globals import global_constant
-from std.builtin.rebind import downcast
-from std.builtin.variadics import TypeList
 from std.collections import ImmSpan
 from std.reflection import reflect
 from std.utils import StaticTuple
 
+from .._compat import (
+    EnumLike,
+    OptionalInner,
+    TypeList,
+    __TupleLike,
+    downcast,
+    global_constant,
+    is_optional_type,
+    optional_is_some,
+    optional_some_ref,
+)
 from ..core import (
     EscapingWriter,
     Markup,
@@ -18,28 +25,8 @@ from ..core import (
     write_raw_text_value,
 )
 from ..vocab import (
-    AriaCurrent,
-    AriaLive,
-    BoolAttr,
-    ButtonType,
-    ContainerTag,
-    CrossOrigin,
-    DecodingMode,
-    Dir,
-    EncType,
-    FetchPriority,
-    HttpMethod,
-    InputType,
-    LinkTarget,
-    LoadingMode,
-    PopoverMode,
-    PreloadMode,
-    ReferrerPolicy,
-    SvgAttr,
-    SvgTag,
-    ThScope,
-    ValueAttr,
-    VoidTag,
+    _WireWritable,
+    enum_wire_name_by_idx,
     enum_wire_name_runtime,
 )
 from .ir import (
@@ -50,7 +37,6 @@ from .ir import (
     TemplateOp,
 )
 from .parser import (
-    _is_optional_type,
     _type_is_attr_renderable,
     _type_is_text_renderable,
     compile_emit,
@@ -70,73 +56,50 @@ struct _EmptyScope(TrivialRegisterPassable):
     pass
 
 
-def _is_vocab_enum[T: AnyType]() -> Bool:
-    """True for Layer 0 HTML5/SVG enums that override `write_to` with custom wire values.
-    """
-    return (
-        T == ContainerTag
-        or T == VoidTag
-        or T == SvgTag
-        or T == BoolAttr
-        or T == ValueAttr
-        or T == SvgAttr
-        or T == InputType
-        or T == HttpMethod
-        or T == LinkTarget
-        or T == ButtonType
-        or T == Dir
-        or T == LoadingMode
-        or T == DecodingMode
-        or T == CrossOrigin
-        or T == ReferrerPolicy
-        or T == AriaLive
-        or T == EncType
-        or T == FetchPriority
-        or T == PreloadMode
-        or T == ThScope
-        or T == PopoverMode
-        or T == AriaCurrent
-    )
-
-
 @inline(.always)
 def _write_enum_like_val[
-    T: EnumLike, mode: SlotMode
+    T: EnumLike, mode: SlotMode, in_raw_text: Bool = False
 ](value: T, mut writer: Some[Writer]):
     """Render any non-Optional `enum` or `union` cleanly without leaking debug prefixes.
     """
     comptime if T._enum_has_no_payloads:
-        comptime if _is_vocab_enum[T]() and conforms_to(T, Writable):
-            comptime match mode:
-                case .html_attr | .html_text:
-                    var esc = EscapingWriter(writer)
-                    value.write_to(esc)
-                case .raw_script:
-                    var raw_w = RawTextWriter[.script](writer)
-                    value.write_to(raw_w)
-                    raw_w.flush()
-                case .raw_style:
-                    var raw_w = RawTextWriter[.style](writer)
-                    value.write_to(raw_w)
-                    raw_w.flush()
-                case .raw_html:
-                    value.write_to(writer)
+        comptime if conforms_to(T, _WireWritable):
+            comptime if in_raw_text:
+                value.write_to(writer)
+            else:
+                comptime match mode:
+                    case .html_attr | .html_text:
+                        var esc = EscapingWriter(writer)
+                        value.write_to(esc)
+                    case .raw_script:
+                        var raw_w = RawTextWriter[.script](writer)
+                        value.write_to(raw_w)
+                        raw_w.flush()
+                    case .raw_style:
+                        var raw_w = RawTextWriter[.style](writer)
+                        value.write_to(raw_w)
+                        raw_w.flush()
+                    case .raw_html:
+                        value.write_to(writer)
         else:
             var wire = enum_wire_name_runtime[T](value._get_enum_discriminant())
-            comptime match mode:
-                case .html_attr | .html_text:
-                    var esc = EscapingWriter(writer)
-                    esc.write_string(wire)
-                case .raw_script:
-                    var raw_w = RawTextWriter[.script](writer)
-                    raw_w.write_string(wire)
-                    raw_w.flush()
-                case .raw_style:
-                    var raw_w = RawTextWriter[.style](writer)
-                    raw_w.write_string(wire)
-                    raw_w.flush()
-                case .raw_html:
-                    writer.write_string(wire)
+            comptime if in_raw_text:
+                writer.write_string(wire)
+            else:
+                comptime match mode:
+                    case .html_attr | .html_text:
+                        var esc = EscapingWriter(writer)
+                        esc.write_string(wire)
+                    case .raw_script:
+                        var raw_w = RawTextWriter[.script](writer)
+                        raw_w.write_string(wire)
+                        raw_w.flush()
+                    case .raw_style:
+                        var raw_w = RawTextWriter[.style](writer)
+                        raw_w.write_string(wire)
+                        raw_w.flush()
+                    case .raw_html:
+                        writer.write_string(wire)
     else:
         comptime CaseTypes = TypeList[Trait=AnyType, T._enum_case_types]()
         var disc = value._get_enum_discriminant()
@@ -148,48 +111,93 @@ def _write_enum_like_val[
                         Trait=AnyType,
                         downcast[CT, __TupleLike].__element_types,
                     ]()
-                    comptime if Elts.length == 1:
+                    comptime if Elts.length == 0:
+                        comptime wire = enum_wire_name_by_idx[T, ci]()
+                        comptime if in_raw_text:
+                            writer.write_string(wire)
+                        else:
+                            comptime match mode:
+                                case .html_attr | .html_text:
+                                    var esc = EscapingWriter(writer)
+                                    esc.write_string(wire)
+                                case .raw_script:
+                                    var raw_w = RawTextWriter[.script](writer)
+                                    raw_w.write_string(wire)
+                                    raw_w.flush()
+                                case .raw_style:
+                                    var raw_w = RawTextWriter[.style](writer)
+                                    raw_w.write_string(wire)
+                                    raw_w.flush()
+                                case .raw_html:
+                                    writer.write_string(wire)
+                    else:
                         comptime assert CT == Tuple[*Elts]
                         # SAFETY: `disc == ci`, so case `ci`'s payload is active.
                         ref payload = value._unsafe_get_enum_payload[ci]()
-                        _write_slot_val[mode=mode](payload[0], writer)
+                        comptime for j in range(Elts.length):
+                            comptime if j > 0:
+                                writer.write_string(StaticString(" "))
+                            _write_slot_val[mode=mode, in_raw_text=in_raw_text](
+                                payload[j], writer
+                            )
                 return
 
 
 @inline(.always)
 def _write_optional_slot[
-    T: EnumLike, mode: SlotMode
+    T: EnumLike, mode: SlotMode, in_raw_text: Bool = False
 ](value: T, mut writer: Some[Writer]):
-    comptime SomeTuple = TypeList[Trait=AnyType, T._enum_case_types]()[1]
-    comptime assert conforms_to(SomeTuple, __TupleLike)
-    comptime InnerTypes = TypeList[
-        Trait=AnyType, downcast[SomeTuple, __TupleLike].__element_types
-    ]()
-    comptime assert SomeTuple == Tuple[*InnerTypes] and InnerTypes.length == 1
-    if value._get_enum_discriminant() == 1:
-        # SAFETY: Discriminant `1` selects `Optional.some`'s payload tuple.
-        ref payload = value._unsafe_get_enum_payload[1]()
-        _write_slot_val[mode=mode](payload[0], writer)
+    if optional_is_some(value):
+        ref inner = optional_some_ref(value)[]
+        _write_slot_val[mode=mode, in_raw_text=in_raw_text](inner, writer)
 
 
 @inline(.always)
 def _write_slot_val[
-    T: AnyType, mode: SlotMode
+    T: AnyType, mode: SlotMode, in_raw_text: Bool = False
 ](value: T, mut writer: Some[Writer]):
     comptime match mode:
         case .raw_script:
-            comptime if conforms_to(T, EnumLike) and _is_optional_type[T]():
-                _write_optional_slot[mode=.raw_script](value, writer)
+            comptime if conforms_to(T, EnumLike) and is_optional_type[T]():
+                _write_optional_slot[mode=.raw_script, in_raw_text=in_raw_text](
+                    value, writer
+                )
             elif conforms_to(T, EnumLike) and not conforms_to(T, Render):
-                _write_enum_like_val[mode=.raw_script](value, writer)
+                _write_enum_like_val[mode=.raw_script, in_raw_text=in_raw_text](
+                    value, writer
+                )
+            elif in_raw_text:
+                comptime if conforms_to(T, Writable):
+                    value.write_to(writer)
+                elif conforms_to(T, Render):
+                    value.render_to(writer)
+                else:
+                    comptime assert False, String(
+                        t"Raw-text <script> slot type '{reflect[T].name()}'"
+                        t" must conform to `Writable`, `Render`, or `Optional`."
+                    )
             else:
                 write_raw_text_value[.script](value, writer)
 
         case .raw_style:
-            comptime if conforms_to(T, EnumLike) and _is_optional_type[T]():
-                _write_optional_slot[mode=.raw_style](value, writer)
+            comptime if conforms_to(T, EnumLike) and is_optional_type[T]():
+                _write_optional_slot[mode=.raw_style, in_raw_text=in_raw_text](
+                    value, writer
+                )
             elif conforms_to(T, EnumLike) and not conforms_to(T, Render):
-                _write_enum_like_val[mode=.raw_style](value, writer)
+                _write_enum_like_val[mode=.raw_style, in_raw_text=in_raw_text](
+                    value, writer
+                )
+            elif in_raw_text:
+                comptime if conforms_to(T, Writable):
+                    value.write_to(writer)
+                elif conforms_to(T, Render):
+                    value.render_to(writer)
+                else:
+                    comptime assert False, String(
+                        t"Raw-text <style> slot type '{reflect[T].name()}'"
+                        t" must conform to `Writable`, `Render`, or `Optional`."
+                    )
             else:
                 write_raw_text_value[.style](value, writer)
 
@@ -198,7 +206,7 @@ def _write_slot_val[
                 t"HTML Render type '{reflect[T].name()}' cannot be used in an"
                 t" attribute slot."
             )
-            comptime if conforms_to(T, EnumLike) and _is_optional_type[T]():
+            comptime if conforms_to(T, EnumLike) and is_optional_type[T]():
                 _write_optional_slot[mode=.html_attr](value, writer)
             elif conforms_to(T, EnumLike):
                 _write_enum_like_val[mode=.html_attr](value, writer)
@@ -214,10 +222,14 @@ def _write_slot_val[
         case .raw_html:
             comptime if conforms_to(T, Render):
                 value.render_to(writer)
-            elif conforms_to(T, EnumLike) and _is_optional_type[T]():
-                _write_optional_slot[mode=.raw_html](value, writer)
+            elif conforms_to(T, EnumLike) and is_optional_type[T]():
+                _write_optional_slot[mode=.raw_html, in_raw_text=in_raw_text](
+                    value, writer
+                )
             elif conforms_to(T, EnumLike):
-                _write_enum_like_val[mode=.raw_html](value, writer)
+                _write_enum_like_val[mode=.raw_html, in_raw_text=in_raw_text](
+                    value, writer
+                )
             elif conforms_to(T, Writable):
                 value.write_to(writer)
             else:
@@ -229,10 +241,14 @@ def _write_slot_val[
         case .html_text:
             comptime if conforms_to(T, Render):
                 value.render_to(writer)
-            elif conforms_to(T, EnumLike) and _is_optional_type[T]():
-                _write_optional_slot[mode=.html_text](value, writer)
+            elif conforms_to(T, EnumLike) and is_optional_type[T]():
+                _write_optional_slot[mode=.html_text, in_raw_text=in_raw_text](
+                    value, writer
+                )
             elif conforms_to(T, EnumLike):
-                _write_enum_like_val[mode=.html_text](value, writer)
+                _write_enum_like_val[mode=.html_text, in_raw_text=in_raw_text](
+                    value, writer
+                )
             else:
                 write_html_value(value, writer)
 
@@ -242,24 +258,16 @@ def _write_opt_attr_val[
     T: AnyType
 ](prefix: StaticString, value: T, mut writer: Some[Writer]):
     comptime assert conforms_to(T, EnumLike)
-    comptime SomeTuple = TypeList[
-        Trait=AnyType, downcast[T, EnumLike]._enum_case_types
-    ]()[1]
-    comptime assert conforms_to(SomeTuple, __TupleLike)
-    comptime InnerTypes = TypeList[
-        Trait=AnyType, downcast[SomeTuple, __TupleLike].__element_types
-    ]()
-    comptime assert SomeTuple == Tuple[*InnerTypes] and InnerTypes.length == 1
-    comptime assert _type_is_attr_renderable[InnerTypes[0]](), (
-        t"Optional attribute inner type '{reflect[InnerTypes[0]].name()}' must"
+    comptime InnerT = OptionalInner[downcast[T, EnumLike]]
+    comptime assert _type_is_attr_renderable[InnerT](), (
+        t"Optional attribute inner type '{reflect[InnerT].name()}' must"
         t" be attribute-safe Writable."
     )
 
-    if value._get_enum_discriminant() == 1:
-        # SAFETY: Discriminant `1` selects `Optional.some`'s payload tuple.
-        ref payload = value._unsafe_get_enum_payload[1]()
+    if optional_is_some(value):
+        ref inner = optional_some_ref(value)[]
         writer.write_string(prefix)
-        _write_slot_val[mode=.html_attr](payload[0], writer)
+        _write_slot_val[mode=.html_attr](inner, writer)
         writer.write_string(StaticString('"'))
 
 
@@ -299,6 +307,21 @@ struct _ClassAttrWriter[W: Writer, origin: MutOrigin](Writer):
         self._need_sep = False
 
     @inline(.always)
+    def write_preescaped_chunk(mut self, tok: StaticString):
+        """Write an already HTML-escaped chunk inside a compound class without double-escaping.
+        """
+        if tok.byte_length() == 0:
+            return
+        if not self._has_any:
+            self._inner[].write_string(StaticString(' class="'))
+            self._has_any = True
+            self._need_sep = False
+        elif self._need_sep:
+            self._inner[].write_string(StaticString(" "))
+            self._need_sep = False
+        self._inner[].write_string(tok)
+
+    @inline(.always)
     def begin_part(mut self):
         self._need_sep = self._has_any
 
@@ -325,24 +348,21 @@ struct _ClassAttrWriter[W: Writer, origin: MutOrigin](Writer):
 def _write_optional_dyn_class[
     T: EnumLike, W: Writer, origin: MutOrigin
 ](value: T, mut cw: _ClassAttrWriter[W, origin]):
-    comptime SomeTuple = TypeList[Trait=AnyType, T._enum_case_types]()[1]
-    comptime assert conforms_to(SomeTuple, __TupleLike)
-    comptime InnerTypes = TypeList[
-        Trait=AnyType, downcast[SomeTuple, __TupleLike].__element_types
-    ]()
-    comptime assert SomeTuple == Tuple[*InnerTypes] and InnerTypes.length == 1
-    if value._get_enum_discriminant() == 1:
-        # SAFETY: Discriminant `1` selects `Optional.some`'s payload tuple.
-        ref payload = value._unsafe_get_enum_payload[1]()
-        _write_dyn_class_val(payload[0], cw)
+    if optional_is_some(value):
+        ref inner = optional_some_ref(value)[]
+        _write_dyn_class_val(inner, cw)
 
 
 @inline(.always)
 def _write_dyn_class_val[
     T: AnyType, W: Writer, origin: MutOrigin
 ](value: T, mut cw: _ClassAttrWriter[W, origin]):
+    comptime assert not conforms_to(T, Render), String(
+        t"HTML Render type '{reflect[T].name()}' cannot be used in a class"
+        t" slot."
+    )
     cw.begin_part()
-    comptime if conforms_to(T, EnumLike) and _is_optional_type[T]():
+    comptime if conforms_to(T, EnumLike) and is_optional_type[T]():
         _write_optional_dyn_class(value, cw)
     elif conforms_to(T, EnumLike):
         _write_enum_like_val[mode=.raw_html](value, cw)
@@ -404,14 +424,18 @@ def _path_truthy[
 
 @inline(.always)
 def _walk_slot[
-    CurT: AnyType, path: FieldPath, step: Int, mode: SlotMode
+    CurT: AnyType,
+    path: FieldPath,
+    step: Int,
+    mode: SlotMode,
+    in_raw_text: Bool = False,
 ](cur: CurT, mut writer: Some[Writer]):
     comptime if step >= Int(path.depth):
-        _write_slot_val[CurT, mode](cur, writer)
+        _write_slot_val[CurT, mode, in_raw_text](cur, writer)
     else:
         comptime fidx = path.field_at(step)
         comptime NextT = reflect[CurT].field_types()[fidx]
-        _walk_slot[NextT, path, step + 1, mode](
+        _walk_slot[NextT, path, step + 1, mode, in_raw_text](
             reflect[CurT].field_ref[fidx](cur), writer
         )
 
@@ -425,6 +449,7 @@ def _emit_path_slot[
     B3: AnyType,
     path: FieldPath,
     mode: SlotMode,
+    in_raw_text: Bool = False,
 ](
     root: RootT,
     b0: B0,
@@ -435,17 +460,19 @@ def _emit_path_slot[
     mut writer: Some[Writer],
 ):
     comptime if path.scope >= 11:
-        _write_slot_val[Int, mode](idxs[Int(path.scope) - 11], writer)
+        _write_slot_val[Int, mode, in_raw_text](
+            idxs[Int(path.scope) - 11], writer
+        )
     elif path.scope == 0:
-        _walk_slot[RootT, path, 0, mode](root, writer)
+        _walk_slot[RootT, path, 0, mode, in_raw_text](root, writer)
     elif path.scope == 1:
-        _walk_slot[B0, path, 0, mode](b0, writer)
+        _walk_slot[B0, path, 0, mode, in_raw_text](b0, writer)
     elif path.scope == 2:
-        _walk_slot[B1, path, 0, mode](b1, writer)
+        _walk_slot[B1, path, 0, mode, in_raw_text](b1, writer)
     elif path.scope == 3:
-        _walk_slot[B2, path, 0, mode](b2, writer)
+        _walk_slot[B2, path, 0, mode, in_raw_text](b2, writer)
     else:
-        _walk_slot[B3, path, 0, mode](b3, writer)
+        _walk_slot[B3, path, 0, mode, in_raw_text](b3, writer)
 
 
 @inline(.always)
@@ -556,6 +583,7 @@ def _emit_for_body_step[
     slot: Int,
     body_s: Int,
     body_e: Int,
+    in_raw_text: Bool = False,
 ](
     item: ItemT,
     root: RootT,
@@ -569,21 +597,57 @@ def _emit_for_body_step[
 ):
     comptime match slot:
         case 0:
-            _emit_block[RootT, ItemT, B1, B2, B3, ops_len, ops, body_s, body_e](
-                root, item, b1, b2, b3, idxs, rodata, writer
-            )
+            _emit_block[
+                RootT,
+                ItemT,
+                B1,
+                B2,
+                B3,
+                ops_len,
+                ops,
+                body_s,
+                body_e,
+                in_raw_text,
+            ](root, item, b1, b2, b3, idxs, rodata, writer)
         case 1:
-            _emit_block[RootT, B0, ItemT, B2, B3, ops_len, ops, body_s, body_e](
-                root, b0, item, b2, b3, idxs, rodata, writer
-            )
+            _emit_block[
+                RootT,
+                B0,
+                ItemT,
+                B2,
+                B3,
+                ops_len,
+                ops,
+                body_s,
+                body_e,
+                in_raw_text,
+            ](root, b0, item, b2, b3, idxs, rodata, writer)
         case 2:
-            _emit_block[RootT, B0, B1, ItemT, B3, ops_len, ops, body_s, body_e](
-                root, b0, b1, item, b3, idxs, rodata, writer
-            )
+            _emit_block[
+                RootT,
+                B0,
+                B1,
+                ItemT,
+                B3,
+                ops_len,
+                ops,
+                body_s,
+                body_e,
+                in_raw_text,
+            ](root, b0, b1, item, b3, idxs, rodata, writer)
         case _:
-            _emit_block[RootT, B0, B1, B2, ItemT, ops_len, ops, body_s, body_e](
-                root, b0, b1, b2, item, idxs, rodata, writer
-            )
+            _emit_block[
+                RootT,
+                B0,
+                B1,
+                B2,
+                ItemT,
+                ops_len,
+                ops,
+                body_s,
+                body_e,
+                in_raw_text,
+            ](root, b0, b1, b2, item, idxs, rodata, writer)
 
 
 @inline(.always)
@@ -601,6 +665,7 @@ def _run_for_coll[
     body_e: Int,
     empty_s: Int,
     empty_e: Int,
+    in_raw_text: Bool = False,
 ](
     coll: CollT,
     root: RootT,
@@ -634,7 +699,18 @@ def _run_for_coll[
         }:
             local_idxs[slot] = count
             _emit_for_body_step[
-                ElemT, RootT, B0, B1, B2, B3, ops_len, ops, slot, body_s, body_e
+                ElemT,
+                RootT,
+                B0,
+                B1,
+                B2,
+                B3,
+                ops_len,
+                ops,
+                slot,
+                body_s,
+                body_e,
+                in_raw_text,
             ](item, root, b0, b1, b2, b3, local_idxs, rodata, writer)
             count += 1
 
@@ -658,6 +734,7 @@ def _run_for_coll[
                 slot,
                 body_s,
                 body_e,
+                in_raw_text,
             ](item, root, b0, b1, b2, b3, local_idxs, rodata, writer)
             count += 1
     else:
@@ -667,9 +744,18 @@ def _run_for_coll[
 
     comptime if empty_e > empty_s:
         if count == 0:
-            _emit_block[RootT, B0, B1, B2, B3, ops_len, ops, empty_s, empty_e](
-                root, b0, b1, b2, b3, idxs, rodata, writer
-            )
+            _emit_block[
+                RootT,
+                B0,
+                B1,
+                B2,
+                B3,
+                ops_len,
+                ops,
+                empty_s,
+                empty_e,
+                in_raw_text,
+            ](root, b0, b1, b2, b3, idxs, rodata, writer)
 
 
 @inline(.always)
@@ -689,6 +775,7 @@ def _walk_for[
     body_e: Int,
     empty_s: Int,
     empty_e: Int,
+    in_raw_text: Bool = False,
 ](
     cur: CurT,
     root: RootT,
@@ -715,6 +802,7 @@ def _walk_for[
             body_e,
             empty_s,
             empty_e,
+            in_raw_text,
         ](cur, root, b0, b1, b2, b3, idxs, rodata, writer)
     else:
         comptime fidx = path.field_at(step)
@@ -735,6 +823,7 @@ def _walk_for[
             body_e,
             empty_s,
             empty_e,
+            in_raw_text,
         ](
             reflect[CurT].field_ref[fidx](cur),
             root,
@@ -761,6 +850,7 @@ def _run_match_val[
     slot: Int,
     arms_s: Int,
     arms_e: Int,
+    in_raw_text: Bool = False,
 ](
     val: ValT,
     root: RootT,
@@ -793,6 +883,7 @@ def _run_match_val[
                             ops,
                             Int(body_s),
                             Int(body_e),
+                            in_raw_text,
                         ](root, b0, b1, b2, b3, idxs, rodata, writer)
                 else:
                     if not matched and disc == Int(case_idx):
@@ -829,6 +920,7 @@ def _run_match_val[
                                 slot,
                                 Int(body_s),
                                 Int(body_e),
+                                in_raw_text,
                             ](bound, root, b0, b1, b2, b3, idxs, rodata, writer)
                         else:
                             _emit_block[
@@ -841,6 +933,7 @@ def _run_match_val[
                                 ops,
                                 Int(body_s),
                                 Int(body_e),
+                                in_raw_text,
                             ](root, b0, b1, b2, b3, idxs, rodata, writer)
             case _:
                 comptime assert False, "Expected match_arm inside match_block"
@@ -861,6 +954,7 @@ def _walk_match[
     slot: Int,
     arms_s: Int,
     arms_e: Int,
+    in_raw_text: Bool = False,
 ](
     cur: CurT,
     root: RootT,
@@ -874,7 +968,18 @@ def _walk_match[
 ):
     comptime if step >= Int(path.depth):
         _run_match_val[
-            CurT, RootT, B0, B1, B2, B3, ops_len, ops, slot, arms_s, arms_e
+            CurT,
+            RootT,
+            B0,
+            B1,
+            B2,
+            B3,
+            ops_len,
+            ops,
+            slot,
+            arms_s,
+            arms_e,
+            in_raw_text,
         ](cur, root, b0, b1, b2, b3, idxs, rodata, writer)
     else:
         comptime fidx = path.field_at(step)
@@ -893,6 +998,7 @@ def _walk_match[
             slot,
             arms_s,
             arms_e,
+            in_raw_text,
         ](
             reflect[CurT].field_ref[fidx](cur),
             root,
@@ -957,7 +1063,9 @@ def _emit_struct_class_attr[
                     comptime cop = ops[ci]
                     comptime match cop:
                         case .static_slice(off, ln):
-                            cw.write_string(_rodata_slice(rodata, off, ln))
+                            cw.write_preescaped_chunk(
+                                _rodata_slice(rodata, off, ln)
+                            )
                         case .path_slot(path, _):
                             _emit_path_slot[
                                 RootT, B0, B1, B2, B3, path, SlotMode.raw_html
@@ -983,6 +1091,7 @@ def _emit_block[
     ops: StaticTuple[TemplateOp, ops_len],
     start: Int,
     end: Int,
+    in_raw_text: Bool = False,
 ](
     root: RootT,
     b0: B0,
@@ -1002,7 +1111,7 @@ def _emit_block[
                 writer.write_string(_rodata_slice(rodata, off, length))
 
             case .path_slot(path, mode):
-                _emit_path_slot[RootT, B0, B1, B2, B3, path, mode](
+                _emit_path_slot[RootT, B0, B1, B2, B3, path, mode, in_raw_text](
                     root, b0, b1, b2, b3, idxs, writer
                 )
 
@@ -1038,6 +1147,52 @@ def _emit_block[
                     Int(pe),
                 ](root, b0, b1, b2, b3, idxs, rodata, writer)
 
+            case .raw_text_block(is_style, body_s, body_e):
+                comptime if not in_raw_text:
+                    comptime if is_style:
+                        var raw_w = RawTextWriter[.style](writer)
+                        _emit_block[
+                            RootT,
+                            B0,
+                            B1,
+                            B2,
+                            B3,
+                            ops_len,
+                            ops,
+                            Int(body_s),
+                            Int(body_e),
+                            True,
+                        ](root, b0, b1, b2, b3, idxs, rodata, raw_w)
+                        raw_w.flush()
+                    else:
+                        var raw_w = RawTextWriter[.script](writer)
+                        _emit_block[
+                            RootT,
+                            B0,
+                            B1,
+                            B2,
+                            B3,
+                            ops_len,
+                            ops,
+                            Int(body_s),
+                            Int(body_e),
+                            True,
+                        ](root, b0, b1, b2, b3, idxs, rodata, raw_w)
+                        raw_w.flush()
+                else:
+                    _emit_block[
+                        RootT,
+                        B0,
+                        B1,
+                        B2,
+                        B3,
+                        ops_len,
+                        ops,
+                        Int(body_s),
+                        Int(body_e),
+                        True,
+                    ](root, b0, b1, b2, b3, idxs, rodata, writer)
+
             case .if_block(path, negate, then_s, then_e, else_s, else_e):
                 var cond = _path_truthy[RootT, B0, B1, B2, B3, path](
                     root, b0, b1, b2, b3, idxs
@@ -1056,6 +1211,7 @@ def _emit_block[
                             ops,
                             Int(then_s),
                             Int(then_e),
+                            in_raw_text,
                         ](root, b0, b1, b2, b3, idxs, rodata, writer)
                 else:
                     comptime if else_e > else_s:
@@ -1069,6 +1225,7 @@ def _emit_block[
                             ops,
                             Int(else_s),
                             Int(else_e),
+                            in_raw_text,
                         ](root, b0, b1, b2, b3, idxs, rodata, writer)
 
             case .for_block(path, slot, body_s, body_e, empty_s, empty_e):
@@ -1089,6 +1246,7 @@ def _emit_block[
                         Int(body_e),
                         Int(empty_s),
                         Int(empty_e),
+                        in_raw_text,
                     ](root, root, b0, b1, b2, b3, idxs, rodata, writer)
                 elif path.scope == 1:
                     _walk_for[
@@ -1107,6 +1265,7 @@ def _emit_block[
                         Int(body_e),
                         Int(empty_s),
                         Int(empty_e),
+                        in_raw_text,
                     ](b0, root, b0, b1, b2, b3, idxs, rodata, writer)
                 elif path.scope == 2:
                     _walk_for[
@@ -1125,6 +1284,7 @@ def _emit_block[
                         Int(body_e),
                         Int(empty_s),
                         Int(empty_e),
+                        in_raw_text,
                     ](b1, root, b0, b1, b2, b3, idxs, rodata, writer)
                 elif path.scope == 3:
                     _walk_for[
@@ -1143,6 +1303,7 @@ def _emit_block[
                         Int(body_e),
                         Int(empty_s),
                         Int(empty_e),
+                        in_raw_text,
                     ](b2, root, b0, b1, b2, b3, idxs, rodata, writer)
                 else:
                     _walk_for[
@@ -1161,6 +1322,7 @@ def _emit_block[
                         Int(body_e),
                         Int(empty_s),
                         Int(empty_e),
+                        in_raw_text,
                     ](b3, root, b0, b1, b2, b3, idxs, rodata, writer)
 
             case .match_block(path, slot, arms_s, arms_e):
@@ -1179,6 +1341,7 @@ def _emit_block[
                         Int(slot),
                         Int(arms_s),
                         Int(arms_e),
+                        in_raw_text,
                     ](root, root, b0, b1, b2, b3, idxs, rodata, writer)
                 elif path.scope == 1:
                     _walk_match[
@@ -1195,6 +1358,7 @@ def _emit_block[
                         Int(slot),
                         Int(arms_s),
                         Int(arms_e),
+                        in_raw_text,
                     ](b0, root, b0, b1, b2, b3, idxs, rodata, writer)
                 elif path.scope == 2:
                     _walk_match[
@@ -1211,6 +1375,7 @@ def _emit_block[
                         Int(slot),
                         Int(arms_s),
                         Int(arms_e),
+                        in_raw_text,
                     ](b1, root, b0, b1, b2, b3, idxs, rodata, writer)
                 elif path.scope == 3:
                     _walk_match[
@@ -1227,6 +1392,7 @@ def _emit_block[
                         Int(slot),
                         Int(arms_s),
                         Int(arms_e),
+                        in_raw_text,
                     ](b2, root, b0, b1, b2, b3, idxs, rodata, writer)
                 else:
                     _walk_match[
@@ -1243,6 +1409,7 @@ def _emit_block[
                         Int(slot),
                         Int(arms_s),
                         Int(arms_e),
+                        in_raw_text,
                     ](b3, root, b0, b1, b2, b3, idxs, rodata, writer)
 
             case _:
@@ -1399,6 +1566,32 @@ struct BoundTemplate[
 # ===-----------------------------------------------------------------------===#
 
 
+@inline(.always)
+def _write_dual_attr_val[
+    T: AnyType
+](prefix: StaticString, value: T, mut writer: Some[Writer]):
+    comptime if conforms_to(T, EnumLike) and is_optional_type[T]():
+        comptime InnerT = OptionalInner[downcast[T, EnumLike]]
+        comptime assert _type_is_attr_renderable[InnerT](), (
+            t"Optional dual attribute inner type '{reflect[InnerT].name()}'"
+            t" must be attribute-safe Writable."
+        )
+        if optional_is_some(value):
+            ref inner = optional_some_ref(value)[]
+            writer.write_string(prefix)
+            writer.write_string(StaticString('="'))
+            _write_slot_val[mode=.html_attr](inner, writer)
+            writer.write_string(StaticString('"'))
+    elif conforms_to(T, Boolable):
+        if Bool(value):
+            writer.write_string(prefix)
+    else:
+        comptime assert False, (
+            t"Dual attribute slot type '{reflect[T].name()}' must be"
+            t" Optional or Boolable."
+        )
+
+
 def _validate_positional_ops[
     ops_len: Int,
     ops: StaticTuple[TemplateOp, ops_len],
@@ -1432,10 +1625,32 @@ def _validate_positional_ops[
                 )
             case .pos_opt_attr(_, _, slot_idx):
                 comptime idx = Int(slot_idx)
-                comptime assert _is_optional_type[Ts[idx]](), String(
+                comptime assert is_optional_type[Ts[idx]](), String(
                     t"Argument {idx} of html[...] for optional '?=' attribute"
                     t" must be Optional, got '{reflect[Ts[idx]].name()}'."
                 )
+                comptime if is_optional_type[Ts[idx]]():
+                    comptime InnerT = OptionalInner[downcast[Ts[idx], EnumLike]]
+                    comptime assert _type_is_attr_renderable[InnerT](), String(
+                        t"Argument {idx} of html[...] optional '?=' attribute"
+                        t" inner type '{reflect[InnerT].name()}' must be"
+                        t" attribute-safe Writable."
+                    )
+            case .pos_dual_attr(_, _, slot_idx):
+                comptime idx = Int(slot_idx)
+                comptime if is_optional_type[Ts[idx]]():
+                    comptime InnerT = OptionalInner[downcast[Ts[idx], EnumLike]]
+                    comptime assert _type_is_attr_renderable[InnerT](), String(
+                        t"Argument {idx} of html[...] optional dual '?='"
+                        t" attribute inner type '{reflect[InnerT].name()}'"
+                        t" must be attribute-safe Writable."
+                    )
+                else:
+                    comptime assert conforms_to(Ts[idx], Boolable), String(
+                        t"Argument {idx} of html[...] for dual '?=' attribute"
+                        t" must be Boolable or Optional, got"
+                        t" '{reflect[Ts[idx]].name()}'."
+                    )
             case .pos_cond_class(_, _, slot_idx):
                 comptime idx = Int(slot_idx)
                 comptime assert conforms_to(Ts[idx], Boolable), String(
@@ -1452,14 +1667,23 @@ def _validate_positional_ops[
                 )
             case .pos_opt_class(slot_idx):
                 comptime idx = Int(slot_idx)
-                comptime assert _is_optional_type[Ts[idx]](), String(
+                comptime assert is_optional_type[Ts[idx]](), String(
                     t"Argument {idx} of html[...] for optional 'class?=' must"
                     t" be Optional, got '{reflect[Ts[idx]].name()}'."
                 )
+                comptime if is_optional_type[Ts[idx]]():
+                    comptime InnerT = OptionalInner[downcast[Ts[idx], EnumLike]]
+                    comptime assert _type_is_attr_renderable[InnerT](), String(
+                        t"Argument {idx} of html[...] optional 'class?='"
+                        t" inner type '{reflect[InnerT].name()}' must be"
+                        t" attribute-safe Writable."
+                    )
             case .class_attr(_, _, ps, pe):
                 _validate_positional_ops[ops_len, ops, Int(ps), Int(pe), *Ts]()
             case .compound_class(cs, ce):
                 _validate_positional_ops[ops_len, ops, Int(cs), Int(ce), *Ts]()
+            case .raw_text_block(_, bs, be):
+                _validate_positional_ops[ops_len, ops, Int(bs), Int(be), *Ts]()
             case _:
                 pass
 
@@ -1502,7 +1726,9 @@ def _emit_positional_class_attr[
                     comptime cop = ops[ci]
                     comptime match cop:
                         case .static_slice(off, ln):
-                            cw.write_string(_rodata_slice(rodata, off, ln))
+                            cw.write_preescaped_chunk(
+                                _rodata_slice(rodata, off, ln)
+                            )
                         case .arg_slot(slot_idx, _):
                             _write_slot_val[mode=.raw_html](
                                 args[Int(slot_idx)], cw
@@ -1517,6 +1743,71 @@ def _emit_positional_class_attr[
                 ), "Unexpected op inside positional class_attr"
 
     cw.finish()
+
+
+@inline(.always)
+def _emit_pos_ops[
+    ops_len: Int,
+    ops: StaticTuple[TemplateOp, ops_len],
+    start: Int,
+    end: Int,
+    in_raw_text: Bool = False,
+    *Ts: AnyType,
+](
+    args: Tuple[*Ts],
+    rodata: ImmSpan[Byte, ImmStaticOrigin],
+    mut writer: Some[Writer],
+):
+    comptime for i in range(start, end):
+        comptime op = ops[i]
+        comptime match op:
+            case .static_slice(off, length):
+                writer.write_string(_rodata_slice(rodata, off, length))
+            case .arg_slot(slot_idx, mode):
+                _write_slot_val[mode=mode, in_raw_text=in_raw_text](
+                    args[Int(slot_idx)], writer
+                )
+            case .pos_bool_attr(off, length, slot_idx):
+                comptime idx = Int(slot_idx)
+                comptime assert conforms_to(Ts[idx], Boolable)
+                if Bool(args[idx]):
+                    writer.write_string(_rodata_slice(rodata, off, length))
+            case .pos_opt_attr(off, length, slot_idx):
+                _write_opt_attr_val(
+                    _rodata_slice(rodata, off, length),
+                    args[Int(slot_idx)],
+                    writer,
+                )
+            case .pos_dual_attr(off, length, slot_idx):
+                _write_dual_attr_val(
+                    _rodata_slice(rodata, off, length),
+                    args[Int(slot_idx)],
+                    writer,
+                )
+            case .class_attr(soff, slen, ps, pe):
+                _emit_positional_class_attr[
+                    ops_len, ops, soff, slen, Int(ps), Int(pe), *Ts
+                ](args, rodata, writer)
+            case .raw_text_block(is_style, body_s, body_e):
+                comptime if not in_raw_text:
+                    comptime if is_style:
+                        var raw_w = RawTextWriter[.style](writer)
+                        _emit_pos_ops[
+                            ops_len, ops, Int(body_s), Int(body_e), True, *Ts
+                        ](args, rodata, raw_w)
+                        raw_w.flush()
+                    else:
+                        var raw_w = RawTextWriter[.script](writer)
+                        _emit_pos_ops[
+                            ops_len, ops, Int(body_s), Int(body_e), True, *Ts
+                        ](args, rodata, raw_w)
+                        raw_w.flush()
+                else:
+                    _emit_pos_ops[
+                        ops_len, ops, Int(body_s), Int(body_e), True, *Ts
+                    ](args, rodata, writer)
+            case _:
+                comptime assert False, "Unexpected op in PositionalTemplate"
 
 
 struct PositionalTemplate[dsl: StaticString, strict_attrs: Bool, *Ts: AnyType](
@@ -1574,38 +1865,14 @@ struct PositionalTemplate[dsl: StaticString, strict_attrs: Bool, *Ts: AnyType](
         ref rodata = global_constant[plan.bytes]()
         var rodata_span: ImmSpan[Byte, ImmStaticOrigin] = Span(rodata)
 
-        comptime for i in range(header.root_start, header.root_end):
-            comptime op = plan.ops[i]
-            comptime match op:
-                case .static_slice(off, length):
-                    writer.write_string(_rodata_slice(rodata_span, off, length))
-                case .arg_slot(slot_idx, mode):
-                    _write_slot_val[mode=mode](self.args[Int(slot_idx)], writer)
-                case .pos_bool_attr(off, length, slot_idx):
-                    comptime idx = Int(slot_idx)
-                    comptime assert conforms_to(Self.Ts[idx], Boolable)
-                    if Bool(self.args[idx]):
-                        writer.write_string(
-                            _rodata_slice(rodata_span, off, length)
-                        )
-                case .pos_opt_attr(off, length, slot_idx):
-                    _write_opt_attr_val(
-                        _rodata_slice(rodata_span, off, length),
-                        self.args[Int(slot_idx)],
-                        writer,
-                    )
-                case .class_attr(soff, slen, ps, pe):
-                    _emit_positional_class_attr[
-                        arr_len,
-                        plan.ops,
-                        soff,
-                        slen,
-                        Int(ps),
-                        Int(pe),
-                        *Self.Ts,
-                    ](self.args, rodata_span, writer)
-                case _:
-                    comptime assert False, "Unexpected op in PositionalTemplate"
+        _emit_pos_ops[
+            arr_len,
+            plan.ops,
+            header.root_start,
+            header.root_end,
+            False,
+            *Self.Ts,
+        ](self.args, rodata_span, writer)
 
 
 def html[

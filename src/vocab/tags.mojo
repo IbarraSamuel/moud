@@ -3,6 +3,7 @@
 from std.collections.string.string_span import get_static_string
 
 from .names import (
+    _WireWritable,
     enum_wire_name,
     enum_wire_name_runtime,
     is_valid_custom_tag,
@@ -10,7 +11,7 @@ from .names import (
 )
 
 
-enum ContainerTag(Writable):
+enum ContainerTag(Writable, _WireWritable):
     """Standard HTML5 container elements that accept children and emit a closing tag.
 
     Void elements (`br`, `img`, `input`, etc.) are intentionally excluded and live
@@ -142,6 +143,9 @@ enum ContainerTag(Writable):
         """Return the `.rodata` HTML wire name for a runtime `ContainerTag`."""
         return enum_wire_name_runtime[Self](self._get_enum_discriminant())
 
+    def write_to(self, mut writer: Some[Writer]):
+        writer.write_string(self.wire_name())
+
     @staticmethod
     def open_prefix[tag: Self]() -> StaticString:
         """Return `<tag` as a compile-time `.rodata` `StaticString`."""
@@ -163,7 +167,7 @@ enum ContainerTag(Writable):
         return lookup_enum_case[Self](name)
 
 
-enum VoidTag(Writable):
+enum VoidTag(Writable, _WireWritable):
     """The closed set of HTML5 void elements (no children, no closing tag)."""
 
     case area
@@ -190,6 +194,9 @@ enum VoidTag(Writable):
         """Return the `.rodata` HTML wire name for a runtime `VoidTag`."""
         return enum_wire_name_runtime[Self](self._get_enum_discriminant())
 
+    def write_to(self, mut writer: Some[Writer]):
+        writer.write_string(self.wire_name())
+
     @staticmethod
     def open_prefix[tag: Self]() -> StaticString:
         """Return `<tag` as a compile-time `.rodata` `StaticString`."""
@@ -206,7 +213,7 @@ enum VoidTag(Writable):
         return lookup_enum_case[Self](name)
 
 
-enum SvgTag(Writable):
+enum SvgTag(Writable, _WireWritable):
     """Common inline SVG elements usable inside `<svg>`."""
 
     case path
@@ -296,7 +303,7 @@ enum SvgTag(Writable):
                 return lookup_enum_case[Self](name)
 
 
-enum Doctype(Writable):
+enum Doctype(Writable, _WireWritable):
     """HTML document type declarations."""
 
     case html5
@@ -306,6 +313,9 @@ enum Doctype(Writable):
         comptime match kind:
             case .html5:
                 return StaticString("<!DOCTYPE html>")
+
+    def write_to(self, mut writer: Some[Writer]):
+        writer.write_string(StaticString("<!DOCTYPE html>"))
 
 
 struct CustomTag[name: StaticString](TrivialRegisterPassable):

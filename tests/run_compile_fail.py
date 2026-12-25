@@ -29,12 +29,12 @@ CRASH_MARKERS = (
 
 PRELUDE = """\
 from moud import (
-    Attr, BoolAttr, Cls, ContainerTag, CustomTag, DataAttr, Default, Flag, Id,
-    InputType, Layout, Markup, Render, Skip, SkipIfEmpty, SkipIfNone, SvgAttr,
-    SvgTag, Tag, Template, ValueAttr, Void, VoidTag, attr, attrs, classes, cls,
-    comment, custom_attr, custom_el, data, el, flag, html, html_stream, id,
-    input_type, render_to_string, struct_to_html, svg_el, svg_sattr, table_of,
-    void,
+    Attr, BoolAttr, Cls, ContainerTag, CustomTag, DataAttr, Default, Flag,
+    Flatten, Html, Id, InputType, Layout, Markup, RawTextWriter, Render, Skip,
+    SkipIfEmpty, SkipIfNone, StaticAttr, SvgAttr, SvgTag, Tag, Template,
+    ValueAttr, Void, VoidTag, attr, attrs, classes, cls, comment, custom_attr,
+    custom_el, data, el, flag, html, html_stream, id, input_type,
+    render_to_string, struct_to_html, svg_el, svg_sattr, table_of, void,
 )
 """
 
@@ -537,6 +537,160 @@ CASES: list[tuple[str, str, str]] = [
         + '    @__annotation(DataAttr["id"]())\n    var b: Int\n'
         + "def main(): _ = render_to_string(Bad(1, 2))\n",
         "Duplicate bound HTML attribute",
+    ),
+    # =========================================================================
+    # Stage 1 & 2: Hardening & New Safety Guarantees (Mojo 1.3.0)
+    # =========================================================================
+    (
+        "linear_svg_tag_scope_without_with",
+        PRELUDE
+        + "def main():\n    var out = String()\n    var doc = html_stream(out)\n"
+        + "    with doc.open[.svg]() as svg:\n"
+        + "        var g = svg.svg_open[.g]()\n",
+        "SvgTagScope must be used inside a `with` block",
+    ),
+    (
+        "linear_custom_tag_scope_without_with",
+        PRELUDE
+        + "def main():\n    var out = String()\n    var doc = html_stream(out)\n"
+        + '    var c = doc.custom_open["my-card"]()\n',
+        "CustomTagScope must be used inside a `with` block",
+    ),
+    (
+        "raw_text_writer_invalid_tag",
+        PRELUDE
+        + "def main():\n    var out = String()\n    var w = RawTextWriter[.div](out)\n",
+        "RawTextWriter requires a raw-text tag",
+    ),
+    (
+        "stream_open_raw_text_script_rejected",
+        PRELUDE
+        + "def main():\n    var out = String()\n    var doc = html_stream(out)\n"
+        + "    with doc.open[.script]() as sc:\n        pass\n",
+        "for raw-text tags to ensure </script> guarding",
+    ),
+    (
+        "bare_set_rejected_in_write_html",
+        PRELUDE
+        + "from std.collections import Set\n"
+        + "def main(): _ = render_to_string(Set[String]())\n",
+        "Cannot render collection",
+    ),
+    (
+        "bare_deque_rejected_in_write_html",
+        PRELUDE
+        + "from std.collections import Deque\n"
+        + "def main(): _ = render_to_string(Deque[String]())\n",
+        "Cannot render collection",
+    ),
+    (
+        "dsl_bare_set_rejected",
+        PRELUDE
+        + "from std.collections import Set\n"
+        + "@fieldwise_init\nstruct M(Movable):\n    var xs: Set[String]\n"
+        + 'def main(): Template[M, "p { {xs} }"].validate()\n',
+        "ErrorKind.unrenderable_field",
+    ),
+    (
+        "dsl_bare_deque_rejected",
+        PRELUDE
+        + "from std.collections import Deque\n"
+        + "@fieldwise_init\nstruct M(Movable):\n    var xs: Deque[String]\n"
+        + 'def main(): Template[M, "p { {xs} }"].validate()\n',
+        "ErrorKind.unrenderable_field",
+    ),
+    (
+        "dsl_pos_opt_attr_render_rejected",
+        PRELUDE
+        + 'def main(): _ = html["div title?={} {}"](Optional(el[.b]("x")))\n',
+        "attribute-safe Writable",
+    ),
+    (
+        "dsl_pos_opt_class_render_rejected",
+        PRELUDE
+        + 'def main(): _ = html["div class?={} {}"](Optional(el[.b]("x")))\n',
+        "attribute-safe Writable",
+    ),
+    (
+        "dsl_pos_dual_attr_non_boolable_rejected",
+        PRELUDE
+        + "@fieldwise_init\nstruct NotBoolable(Copyable, Movable):\n    var v: Int\n"
+        + 'def main(): _ = html["div hidden?={} {}"](NotBoolable(1))\n',
+        "must be Boolable or Optional",
+    ),
+    (
+        "dsl_struct_dyn_class_render_rejected",
+        PRELUDE
+        + "@fieldwise_init\nstruct M(Copyable, Movable):\n    var node: Markup\n"
+        + 'def main(): Template[M, "div class={node} {}"].validate()\n',
+        "ErrorKind.unrenderable_attr_field",
+    ),
+    (
+        "dsl_max_nesting_exceeded",
+        PRELUDE
+        + 'def main(): _ = html["'
+        + ("div { " * 68)
+        + ("}" * 68)
+        + '"]()\n',
+        "ErrorKind.max_nesting_exceeded",
+    ),
+    (
+        "dsl_max_scope_depth_exceeded",
+        PRELUDE
+        + "@fieldwise_init\nstruct L4(Copyable, Movable):\n    var xs: List[String]\n"
+        + "@fieldwise_init\nstruct L3(Copyable, Movable):\n    var xs: List[L4]\n"
+        + "@fieldwise_init\nstruct L2(Copyable, Movable):\n    var xs: List[L3]\n"
+        + "@fieldwise_init\nstruct L1(Copyable, Movable):\n    var xs: List[L2]\n"
+        + "@fieldwise_init\nstruct L0(Copyable, Movable):\n    var xs: List[L1]\n"
+        + 'def main(): Template[L0, "@for a in xs { @for b in a.xs { @for c in b.xs { @for d in c.xs { @for e in d.xs { p { {e} } } } } } }"].validate()\n',
+        "ErrorKind.max_scope_depth_exceeded",
+    ),
+    (
+        "dsl_empty_compound_attr",
+        PRELUDE + 'def main(): _ = html["a href=() {}"]()\n',
+        "cannot be empty",
+    ),
+    (
+        "struct_html_flatten_duplicate_id",
+        PRELUDE
+        + '@__annotation(Id["b"]())\n@fieldwise_init\nstruct Sub(Copyable, Movable):\n    var x: Int\n'
+        + '@__annotation(Id["a"]())\n@fieldwise_init\nstruct Parent(Copyable, Movable, Render):\n'
+        + "    @__annotation(Flatten())\n    var sub: Sub\n"
+        + "def main(): _ = render_to_string(Parent(Sub(1)))\n",
+        "Duplicate hoisted HTML attribute 'id' across Flatten()",
+    ),
+    (
+        "struct_html_flatten_duplicate_data_attr",
+        PRELUDE
+        + "@fieldwise_init\nstruct Sub(Copyable, Movable):\n"
+        + '    @__annotation(DataAttr["X"]())\n    var y: Int\n'
+        + "@fieldwise_init\nstruct Parent(Copyable, Movable, Render):\n"
+        + '    @__annotation(DataAttr["x"]())\n    var x: Int\n'
+        + "    @__annotation(Flatten())\n    var sub: Sub\n"
+        + "def main(): _ = render_to_string(Parent(1, Sub(2)))\n",
+        "across Flatten()",
+    ),
+    (
+        "struct_html_flatten_static_class_collision",
+        PRELUDE
+        + '@__annotation(StaticAttr[.class_, "b"]())\n@fieldwise_init\nstruct Sub(Copyable, Movable):\n    var x: Int\n'
+        + '@__annotation(Cls["a"]())\n@fieldwise_init\nstruct Parent(Copyable, Movable, Render):\n'
+        + "    @__annotation(Flatten())\n    var sub: Sub\n"
+        + "def main(): _ = render_to_string(Parent(Sub(1)))\n",
+        "across Flatten()",
+    ),
+    (
+        "struct_html_duplicate_layout_html_semantic",
+        PRELUDE
+        + "@__annotation(Html(.div, layout=.semantic), Layout[.table_row]())\n"
+        + "@fieldwise_init\nstruct Bad(Copyable, Movable, Render):\n    var x: Int\n"
+        + "def main(): _ = render_to_string(Bad(1))\n",
+        "multiple Layout[...]/Html(layout=...)",
+    ),
+    (
+        "comptime_c1_control_attr_name",
+        PRELUDE + 'def main(): _ = custom_attr["a\\u0080b"](String("x"))\n',
+        "Invalid",
     ),
 ]
 
