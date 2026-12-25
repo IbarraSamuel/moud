@@ -116,7 +116,7 @@ jobs:
           cache: false
 
       - name: Download conda artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: conda-moud-*
           path: dist-conda
@@ -147,7 +147,7 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: conda-moud-*
           path: dist-conda
