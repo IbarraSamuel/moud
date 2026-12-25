@@ -92,7 +92,7 @@ jobs:
             --output-dir "$RUNNER_TEMP/dist-conda"
 
       - name: Upload conda artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: conda-moud-${{ matrix.os }}
           path: ${{ runner.temp }}/dist-conda/**/*.conda
