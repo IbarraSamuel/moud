@@ -1,10 +1,14 @@
 """Typed `@__annotation` markers (`Tag[.h2]()`, `Attr[.href]()`, `Html(...)`, `Field(...)`) and comptime queries."""
 
-from std.builtin._enum import EnumLike, __TupleLike
-from std.builtin.rebind import downcast
-from std.builtin.variadics import TypeList
 from std.collections.string.string_span import get_static_string
 from std.reflection import reflect
+
+from .._compat import (
+    EnumLike,
+    OptionalInner,
+    downcast,
+    is_optional_type,
+)
 
 from ..core.escape import comptime_escape_html
 from ..vocab.attrs import BoolAttr, ValueAttr
@@ -357,12 +361,26 @@ struct Html(ImplicitlyCopyable):
         *,
         id: StaticString = "",
         cls: StaticString = "",
-        layout: StructLayout = .semantic,
+    ):
+        self.tag = tag
+        self.has_tag = True
+        self.layout = .semantic
+        self.has_layout = False
+        self.id = id
+        self.cls = cls
+
+    def __init__(
+        out self,
+        tag: ContainerTag,
+        *,
+        layout: StructLayout,
+        id: StaticString = "",
+        cls: StaticString = "",
     ):
         self.tag = tag
         self.has_tag = True
         self.layout = layout
-        self.has_layout = layout != .semantic
+        self.has_layout = True
         self.id = id
         self.cls = cls
 
@@ -371,12 +389,25 @@ struct Html(ImplicitlyCopyable):
         *,
         id: StaticString = "",
         cls: StaticString = "",
-        layout: StructLayout = .semantic,
+    ):
+        self.tag = .article
+        self.has_tag = False
+        self.layout = .semantic
+        self.has_layout = False
+        self.id = id
+        self.cls = cls
+
+    def __init__(
+        out self,
+        *,
+        layout: StructLayout,
+        id: StaticString = "",
+        cls: StaticString = "",
     ):
         self.tag = .article
         self.has_tag = False
         self.layout = layout
-        self.has_layout = layout != .semantic
+        self.has_layout = True
         self.id = id
         self.cls = cls
 
@@ -1063,16 +1094,6 @@ def field_bound_attr_wire_name[T: AnyType, idx: Int]() -> StaticString:
 # ===-----------------------------------------------------------------------===#
 
 
-def _is_optional_field_type[F: AnyType]() -> Bool:
-    comptime if conforms_to(F, EnumLike):
-        return (
-            reflect[F].base_name() == "Optional"
-            or reflect[F].base_name() == "OptionalReg"
-        )
-    else:
-        return False
-
-
 def _is_direct_emptiable[F: AnyType]() -> Bool:
     comptime if F == String:
         return True
@@ -1091,15 +1112,8 @@ def _is_direct_emptiable[F: AnyType]() -> Bool:
 def _is_emptiable_field_type[F: AnyType]() -> Bool:
     comptime if _is_direct_emptiable[F]():
         return True
-    elif _is_optional_field_type[F]():
-        comptime SomeTuple = TypeList[
-            Trait=AnyType, downcast[F, EnumLike]._enum_case_types
-        ]()[1]
-        comptime assert conforms_to(SomeTuple, __TupleLike)
-        comptime InnerTypes = TypeList[
-            Trait=AnyType, downcast[SomeTuple, __TupleLike].__element_types
-        ]()
-        return _is_direct_emptiable[InnerTypes[0]]()
+    elif is_optional_type[F]():
+        return _is_direct_emptiable[OptionalInner[downcast[F, EnumLike]]]()
     else:
         return False
 
@@ -1120,17 +1134,98 @@ def _is_direct_sequence_type[F: AnyType]() -> Bool:
 def _is_bare_items_field_type[F: AnyType]() -> Bool:
     comptime if _is_direct_sequence_type[F]():
         return True
-    elif _is_optional_field_type[F]():
-        comptime SomeTuple = TypeList[
-            Trait=AnyType, downcast[F, EnumLike]._enum_case_types
-        ]()[1]
-        comptime assert conforms_to(SomeTuple, __TupleLike)
-        comptime InnerTypes = TypeList[
-            Trait=AnyType, downcast[SomeTuple, __TupleLike].__element_types
-        ]()
-        return _is_direct_sequence_type[InnerTypes[0]]()
+    elif is_optional_type[F]():
+        return _is_direct_sequence_type[OptionalInner[downcast[F, EnumLike]]]()
     else:
         return False
+
+
+def _has_any_flattened_field[T: AnyType]() -> Bool:
+    comptime count = reflect[T].field_count()
+    comptime for i in range(count):
+        comptime if field_is_flattened[T, i]():
+            return True
+    return False
+
+
+def _collect_flattened_attr_state[
+    T: AnyType
+](
+    mut non_class_keys: List[StaticString],
+    mut static_class_count: Int,
+    mut has_merged_class: Bool,
+):
+    comptime if not reflect[T].is_struct() or conforms_to(T, EnumLike):
+        return
+    else:
+        comptime AT = type_of(reflect[T].annotations()).Ts
+        comptime for i in range(AT.length):
+            comptime if conforms_to(AT[i], _IsIdAttr):
+                non_class_keys.append(StaticString("id"))
+            elif AT[i] == Html:
+                comptime h = _struct_html_at[T, i]()
+                comptime if h.id.byte_length() > 0:
+                    non_class_keys.append(StaticString("id"))
+                comptime if h.cls.byte_length() > 0:
+                    has_merged_class = True
+            elif conforms_to(AT[i], _IsClsAttr):
+                has_merged_class = True
+            elif _is_static_attr_or_flag[AT[i]]():
+                comptime sk = _static_attr_or_flag_wire_name[AT[i]]()
+                comptime if ascii_eq_ignore_case(sk, "class"):
+                    static_class_count += 1
+                else:
+                    non_class_keys.append(sk)
+
+        comptime types = reflect[T].field_types()
+        comptime count = reflect[T].field_count()
+        comptime for fi in range(count):
+            comptime if not field_is_skipped[T, fi]():
+                comptime if field_is_flattened[T, fi]():
+                    _collect_flattened_attr_state[types[fi]](
+                        non_class_keys, static_class_count, has_merged_class
+                    )
+                elif field_is_parent_attr[T, fi]():
+                    comptime fk = field_bound_attr_wire_name[T, fi]()
+                    comptime if ascii_eq_ignore_case(fk, "class"):
+                        has_merged_class = True
+                    else:
+                        non_class_keys.append(fk)
+
+
+def _find_flattened_attr_collision[T: AnyType]() -> String:
+    var non_class_keys = List[StaticString]()
+    var static_class_count = 0
+    var has_merged_class = False
+    _collect_flattened_attr_state[T](
+        non_class_keys, static_class_count, has_merged_class
+    )
+    if static_class_count > 1:
+        return String(
+            "Duplicate StaticAttr[.class_, ...] across Flatten() on struct '",
+            reflect[T].name(),
+            "'.",
+        )
+    if static_class_count > 0 and has_merged_class:
+        return String(
+            (
+                "StaticAttr[.class_, ...] collides with"
+                " Cls[...]/Attr[.class_]() across Flatten() on struct '"
+            ),
+            reflect[T].name(),
+            "'.",
+        )
+    for i in range(len(non_class_keys)):
+        for j in range(i):
+            if ascii_eq_ignore_case(non_class_keys[i], non_class_keys[j]):
+                return String(
+                    "Duplicate hoisted HTML attribute '",
+                    non_class_keys[i],
+                    "' across Flatten() on struct '",
+                    reflect[T].name(),
+                    "'.",
+                )
+    return String("")
 
 
 # ===-----------------------------------------------------------------------===#
@@ -1462,7 +1557,7 @@ def validate_struct_html_annotations[T: AnyType]():
                     t" '{reflect[F].name()}'."
                 )
             comptime if skip_none:
-                comptime assert _is_optional_field_type[F](), String(
+                comptime assert is_optional_type[F](), String(
                     t"SkipIfNone() on field '{fname}' requires Optional, got"
                     t" '{reflect[F].name()}'."
                 )
@@ -1474,7 +1569,7 @@ def validate_struct_html_annotations[T: AnyType]():
                 )
             comptime if n_default > 0:
                 comptime assert (
-                    _is_optional_field_type[F]() or _is_direct_emptiable[F]()
+                    is_optional_type[F]() or _is_direct_emptiable[F]()
                 ), String(
                     t"Default[...] on field '{fname}' requires Optional,"
                     t" String, StringSpan, or Sized, got '{reflect[F].name()}'."
@@ -1565,12 +1660,18 @@ def validate_struct_html_annotations[T: AnyType]():
                         t"Field '{fname}' binds '{key_i}', colliding with"
                         t" struct-level static attribute '{sk}' on '{tname}'."
                     )
-            comptime for j in range(i):
-                comptime if field_is_parent_attr[T, j]():
-                    comptime key_j = field_bound_attr_wire_name[T, j]()
-                    comptime assert not ascii_eq_ignore_case(
-                        key_i, key_j
-                    ), String(
-                        t"Duplicate bound HTML attribute '{key_i}' on struct"
-                        t" '{tname}'."
-                    )
+            comptime if not ascii_eq_ignore_case(key_i, "class"):
+                comptime for j in range(i):
+                    comptime if field_is_parent_attr[T, j]():
+                        comptime key_j = field_bound_attr_wire_name[T, j]()
+                        comptime assert not ascii_eq_ignore_case(
+                            key_i, key_j
+                        ), String(
+                            t"Duplicate bound HTML attribute '{key_i}' on"
+                            t" struct '{tname}'."
+                        )
+
+    # 4. Cross-struct hoisted attribute collision checks across Flatten() boundaries
+    comptime if _has_any_flattened_field[T]():
+        comptime flat_err = _find_flattened_attr_collision[T]()
+        comptime assert flat_err.byte_length() == 0, flat_err

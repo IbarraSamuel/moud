@@ -80,6 +80,34 @@ def _find_next_escapable(bytes: ImmSpan[Byte, _], start: Int, end: Int) -> Int:
     return end
 
 
+@inline(.always)
+def _find_next_lt(bytes: ImmSpan[Byte, _], start: Int, end: Int) -> Int:
+    """Return index of first `<` byte in `[start, end)`, or `end`.
+
+    Uses portable SIMD chunk scanning (`simd_width_of[DType.uint8]()`) to skip
+    clean `<script>`/`<style>` runs at memory bandwidth speed.
+    """
+    var i = start
+    comptime width = simd_width_of[DType.uint8]()
+
+    comptime if width >= 4:
+        comptime lt = SIMD[.uint8, width](Byte(ord("<")))
+        var ptr = bytes.unsafe_ptr()
+        while i + width <= end:
+            # SAFETY: `start >= 0` and `i + width <= end <= len(bytes)`, so the
+            # unaligned `width`-byte vector load is strictly in bounds.
+            var chunk = ptr.unsafe_load[width=width, alignment=1](i)
+            if chunk.eq(lt).reduce_or():
+                break
+            i += width
+
+    while i < end:
+        if bytes[i] == Byte(ord("<")):
+            return i
+        i += 1
+    return end
+
+
 struct EscapingWriter[W: Writer, origin: MutOrigin](Writer):
     """Single-pass, zero-allocation `Writer` adapter that HTML-escapes all text.
 
@@ -252,8 +280,7 @@ struct RawTextWriter[tag: ContainerTag, W: Writer, origin: MutOrigin](Writer):
         while i < n:
             if self._buf_len == 0:
                 var seg_start = i
-                while i < n and bytes[i] != Byte(ord("<")):
-                    i += 1
+                i = _find_next_lt(bytes, i, n)
                 if i > seg_start:
                     # SAFETY: `bytes` is valid UTF-8 and splits only at ASCII `<`.
                     self._inner[].write_string(

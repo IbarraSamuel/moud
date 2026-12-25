@@ -18,19 +18,13 @@ trait _RefVisit:
         ...
 
 
-trait _DictVisitor:
-    """Visitor invoked with immutable references to each dictionary entry."""
-
-    def visit_entry[K: AnyType, V: AnyType](mut self, key: K, value: V):
-        """Process a single borrowed `(key, value)` entry without copying."""
-        ...
-
-
 trait _DictVisit:
     """Mapping container supporting zero-copy borrowed entry visitation."""
 
-    def _visit_entries[Vis: _DictVisitor](self, mut visitor: Vis):
-        """Visit every `(key, value)` entry in order."""
+    def _visit_entries[
+        Key: AnyType, Val: AnyType, F: def(Key, Val) -> None
+    ](self, f: F):
+        """Visit every `(key, value)` entry in order without copying."""
         ...
 
 
@@ -64,6 +58,8 @@ __extension Array(_RefVisit):
 
 
 __extension Dict(_DictVisit):
-    def _visit_entries[Vis: _DictVisitor](self, mut visitor: Vis):
+    def _visit_entries[
+        Key: AnyType, Val: AnyType, F: def(Key, Val) -> None
+    ](self, f: F):
         for entry in self.items():
-            visitor.visit_entry(entry.key, entry.value)
+            f(rebind[Key](entry.key), rebind[Val](entry.value))

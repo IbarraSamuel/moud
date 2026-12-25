@@ -200,6 +200,8 @@ struct EachDirect[T: AnyType, origin: ImmOrigin](
 ):
     """Zero-callback, zero-copy loop combinator rendering each `T` directly."""
 
+    comptime static_size_hint: Int = 0
+
     var items: ImmSpan[Self.T, Self.origin]
 
     def __init__(
@@ -227,6 +229,7 @@ struct EachEl[tag: ContainerTag, A: AttrPack, T: AnyType, origin: ImmOrigin](
     with `.rodata`-folded tags and static attributes.
     """
 
+    comptime static_size_hint: Int = 0
     comptime _open_prefix = get_static_string[
         "<", ContainerTag.wire_name[Self.tag](), Self.A.folded_static_html
     ]()
@@ -270,6 +273,8 @@ struct Each[
 ](Copyable where conforms_to(F, Copyable), Deinitable, Movable, Render):
     """Lazy zero-allocation loop combinator streaming `render_fn(item)` per element.
     """
+
+    comptime static_size_hint: Int = 0
 
     var items: ImmSpan[Self.T, Self.origin]
     var render_fn: Self.F
@@ -363,4 +368,52 @@ def each_el[
     tag, A, T, type_of(Span(items)).origin
 ]:
     """Wrap each item of `items` in `<tag ...>...</tag>` (borrowing `List`)."""
+    return EachEl[tag, A, T, type_of(Span(items)).origin](attrs^, Span(items))
+
+
+def each[
+    T: AnyType, N: Int, origin: ImmOrigin
+](ref[origin] items: Array[T, N]) -> EachDirect[T, type_of(Span(items)).origin]:
+    """Stream each renderable item in `Array` directly with zero copies and no callback.
+    """
+    return EachDirect[T, type_of(Span(items)).origin](Span(items))
+
+
+def each[
+    T: AnyType,
+    N: Int,
+    R: Movable & Deinitable,
+    F: def(T) -> R,
+    origin: ImmOrigin,
+](ref[origin] items: Array[T, N], var render_fn: F) -> Each[
+    T, R, F, type_of(Span(items)).origin
+]:
+    """Stream HTML rendered by `render_fn` for every item in `Array`."""
+    return Each[T, R, F, type_of(Span(items)).origin](Span(items), render_fn^)
+
+
+def each_el[
+    tag: ContainerTag, T: AnyType, N: Int, origin: ImmOrigin
+](ref[origin] items: Array[T, N]) -> EachEl[
+    tag, NoAttrs, T, type_of(Span(items)).origin
+]:
+    """Wrap each item of `Array` in `<tag>...</tag>` with zero copies and no callback.
+    """
+    return EachEl[tag, NoAttrs, T, type_of(Span(items)).origin](
+        NoAttrs(), Span(items)
+    )
+
+
+def each_el[
+    A: AttrPack & Movable,
+    //,
+    tag: ContainerTag,
+    T: AnyType,
+    N: Int,
+    origin: ImmOrigin,
+](var attrs: A, ref[origin] items: Array[T, N]) -> EachEl[
+    tag, A, T, type_of(Span(items)).origin
+]:
+    """Wrap each item of `Array` in `<tag ...>...</tag>` with validated attributes.
+    """
     return EachEl[tag, A, T, type_of(Span(items)).origin](attrs^, Span(items))

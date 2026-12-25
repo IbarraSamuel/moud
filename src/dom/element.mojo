@@ -1,15 +1,15 @@
 """Zero-cost typed HTML & SVG elements (`Element`, `VoidElement`, `CustomElement`, `SvgElement`)."""
 
-from std.builtin.rebind import downcast
 from std.collections.string.string_span import get_static_string
 from std.reflection import reflect
 
+from .._compat import downcast
 from ..core.escape import RawTextWriter
 from ..core.render import (
     Render,
+    _write_raw_text_inner,
     is_html_value_renderable,
     write_html_value,
-    write_raw_text_value,
 )
 from ..vocab.names import is_valid_custom_tag
 from ..vocab.tags import ContainerTag, SvgTag, VoidTag
@@ -115,7 +115,7 @@ struct Element[tag: ContainerTag, A: AttrPack, *Children: AnyType](
         comptime if Self.tag.is_raw_text():
             var raw_w = RawTextWriter[Self.tag](writer)
             comptime for i in range(Self.Children.length):
-                write_raw_text_value[Self.tag](self.children[i], raw_w)
+                _write_raw_text_inner(self.children[i], raw_w)
             raw_w.flush()
         else:
             comptime for i in range(Self.Children.length):

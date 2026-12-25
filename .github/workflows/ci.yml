@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "feat/**", "fix/**", "ci/**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  mojo-tests:
+    name: Mojo tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ensure clang and python3 are available (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          pkgs=""
+          command -v clang >/dev/null 2>&1 || pkgs="$pkgs clang"
+          command -v python3 >/dev/null 2>&1 || pkgs="$pkgs python3"
+          if [ -n "$pkgs" ]; then
+            sudo apt-get update
+            sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $pkgs
+          fi
+
+      - uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          pixi-version: latest
+          cache: true
+
+      - name: Run Mojo tests, alloc_spy, mojoc consumer, compat audit, examples, and bench build
+        run: pixi run test-all
+
+      - name: Run ASan/LSan suite
+        run: pixi run test-asan
+
+      - name: Verify pixi-build-mojo packaging and clean consumer install
+        run: pixi run test-pixi-build
+
+      - name: Build & test conda package with rattler-build
+        run: |
+          pixi exec rattler-build build \
+            --recipe conda.recipe/recipe.yaml \
+            -c https://conda.modular.com/max \
+            -c conda-forge \
+            --output-dir "$RUNNER_TEMP/dist-conda"

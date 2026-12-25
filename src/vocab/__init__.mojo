@@ -23,6 +23,7 @@ from .attrs import (
     ValueAttr,
 )
 from .names import (
+    _WireWritable,
     ascii_eq_ignore_case,
     enum_wire_name,
     enum_wire_name_by_idx,
