@@ -35,7 +35,7 @@ jobs:
             sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $pkgs
           fi
 
-      - uses: prefix-dev/setup-pixi@v0.11.3
+      - uses: prefix-dev/setup-pixi@v0.11.4
         with:
           pixi-version: latest
           cache: true
