@@ -57,7 +57,7 @@ mojo = "==1.3.0"
 moud = "==1.3.0"
 ```
 
-### Pixi (Git or Local Path Dependency)
+### Local Path Dependency (Development)
 
 ```toml
 [workspace]
@@ -65,9 +65,7 @@ preview = ["pixi-build"]
 
 [dependencies]
 mojo = "==1.3.0"
-moud = { git = "https://github.com/IbarraSamuel/moud.git", tag = "v1.3.0" }
-# Or for local development:
-# moud = { path = "../moud" }
+moud = { path = "../moud" }
 ```
 
 ### Manual Precompilation
