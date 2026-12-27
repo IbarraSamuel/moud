@@ -1,5 +1,5 @@
 context:
-  version: "1.3.0"
+  version: "1.3.1"
 
 package:
   name: moud
@@ -42,6 +42,14 @@ about:
   license: MIT
   license_file: LICENSE
   summary: Compile-time-first, zero-cost HTML & struct-to-HTML library for Mojo.
+  description: |
+    **moud** is a compile-time-first, zero-cost HTML and struct-to-HTML library for Mojo inspired by Rust's Maud. Instead of parsing templates at runtime and discovering typos or XSS bugs in production, `moud` catches invalid HTML right in your IDE and compiler—and streams output directly with zero intermediate string allocations.
+
+    ### Key Strengths
+    - **Invalid HTML won't compile:** Closed HTML5 and SVG enum vocabularies catch misspelled tags, void elements with children, bad attributes, duplicate attributes, and unescaped XSS pitfalls at compile time with clear `line:col` diagnostics.
+    - **Zero runtime template parsing:** Static tags, attributes, class lists, and Maud-style templates fold at compile time straight into binary `.rodata` and stream through a SIMD-accelerated `EscapingWriter` into any `Writer` (HTTP buffers, strings, files, sockets).
+    - **Five composable layers:** Pick the style that fits your code—typed DOM builders, RAII `with`-block `HtmlStream`, a compile-time Maud DSL (`Template[T, dsl]`), or automatic struct-to-HTML rendering (`reflect[T]` + `@__annotation`) and `table_of(...)`.
+    - **Pure Mojo, zero Python runtime overhead:** Ships as a precompiled `.mojoc` package for Mojo 1.3 with zero-copy iteration over collections, including move-only types.
 
 extra:
   maintainers:
