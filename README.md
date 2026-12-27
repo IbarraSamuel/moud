@@ -49,7 +49,7 @@ All layers share **Layer 0** as the single source of truth via `EnumLike._enum_c
 
 ```toml
 [workspace]
-channels = ["https://conda.modular.com/max/", "https://prefix.dev/mojo-forge", "conda-forge"]
+channels = ["https://prefix.dev/max", "https://prefix.dev/mojo-forge", "https://prefix.dev/conda-forge"]
 platforms = ["osx-arm64", "linux-64", "linux-aarch64"]
 
 [dependencies]
@@ -57,7 +57,7 @@ mojo = "==1.3.0"
 moud = "==1.3.0"
 ```
 
-### Pixi (Git or Local Path Dependency)
+### Local Path Dependency (Development)
 
 ```toml
 [workspace]
@@ -65,9 +65,7 @@ preview = ["pixi-build"]
 
 [dependencies]
 mojo = "==1.3.0"
-moud = { git = "https://github.com/IbarraSamuel/moud.git", tag = "v1.3.0" }
-# Or for local development:
-# moud = { path = "../moud" }
+moud = { path = "../moud" }
 ```
 
 ### Manual Precompilation
