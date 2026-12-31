@@ -1,7 +1,7 @@
 """Isolated Mojo 1.3.0 compiler and stdlib compatibility layer for `moud`.
 
 Every private Mojo compiler/stdlib hook used by `moud` is centralized in this
-module so future toolchain upgrades only require updating `src/_compat/`.
+module so future toolchain upgrades only require updating `src/moud/_compat/`.
 """
 
 from std.builtin._enum import EnumLike, __Enum

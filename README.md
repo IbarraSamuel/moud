@@ -24,10 +24,10 @@ Compile-time-first, zero-cost HTML & struct-to-HTML library for Mojo, inspired b
 
 ## Architecture
 
-`moud` is organized into five composable layers built over one shared HTML5/SVG vocabulary (`src/vocab/`) and one `Writer`-based rendering core (`src/core/`):
+`moud` is organized into five composable layers built over one shared HTML5/SVG vocabulary (`src/moud/vocab/`) and one `Writer`-based rendering core (`src/moud/core/`):
 
 ```text
-src/
+src/moud/
 ├── _compat/      Isolated private Mojo compiler/stdlib hooks & Optional/Dict reflection helpers (audited by test-compat-audit)
 ├── vocab/        Layer 0 — Closed HTML5 & SVG enum vocabularies + WHATWG validators
 ├── core/         Layer 1 — Render trait, SIMD EscapingWriter, WHATWG RawTextWriter, Borrow, Markup, Either, Fragment, zero-copy _RefVisit/_DictVisit
@@ -54,7 +54,7 @@ platforms = ["osx-arm64", "linux-64", "linux-aarch64"]
 
 [dependencies]
 mojo = "==1.3.0"
-moud = "==1.3.0"
+moud = ">=1.3.2,<1.4"
 ```
 
 ### Local Path Dependency (Development)
@@ -72,7 +72,7 @@ moud = { path = "../moud" }
 
 ```bash
 mkdir -p package
-mojo precompile --Werror src/ -o package/moud.mojoc
+mojo precompile --Werror src/moud/ -o package/moud.mojoc
 mojo run --Werror -I package examples/demo.mojo
 ```
 
@@ -464,7 +464,7 @@ pixi run test-compile-fail
 # Run specialized verification gates
 pixi run test-alloc-spy      # 0 steady-state heap allocs via LD_PRELOAD/DYLD interposition
 pixi run test-mojoc          # Standalone consumer against isolated package/moud.mojoc (--Werror & -O3)
-pixi run test-compat-audit   # Verifies private std.builtin/std.sys._ hooks stay in src/_compat/
+pixi run test-compat-audit   # Verifies private std.builtin/std.sys._ hooks stay in src/moud/_compat/
 pixi run test-asan           # ASan/LSan suite across all 7 Mojo test files
 pixi run test-pixi-build     # Builds .conda artifact & verifies clean consumer install
 
