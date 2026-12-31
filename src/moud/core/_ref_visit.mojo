@@ -1,7 +1,7 @@
 """Internal zero-copy collection visitor traits & stdlib `__extension` conformances.
 
-Shared by Layer 3 (`@for` in `src/template/engine.mojo`) and Layer 4
-(reflection rendering in `src/core/render.mojo`) so iterating `List`, `Span`,
+Shared by Layer 3 (`@for` in `src/moud/template/engine.mojo`) and Layer 4
+(reflection rendering in `src/moud/core/render.mojo`) so iterating `List`, `Span`,
 `Array`, and `Dict` performs zero element copies and supports move-only types
 (`List[MoveOnly]`, `Span[MoveOnly]`, `Array[MoveOnly, N]`) via unified closures
 without visitor-struct `Pointer` boilerplate.
